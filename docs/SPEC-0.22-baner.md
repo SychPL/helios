@@ -110,6 +110,11 @@ w ha-helios (`PROTOCOL.md`) i w aplikacji (`HeliosDeviceClient.COMMANDS`) dostaj
 ```
 
 - Aplikacja waliduje argumenty tak samo jak HA (te same zakresy); niezgodne to `invalid_args`.
+- `banner.show` nie idzie przez wspólną kolejkę komend sprzętowych (`HeliosDeviceClient`:
+  jeden wątek roboczy i zbiór zajętych zasobów `lamp`/`music`/`volume`). Ma własny zasób
+  `banner`, nigdy nie odpowiada `busy` i jest przekazywany na wątek UI od razu, w kolejności
+  przyjścia z kanału. Dzięki temu czekające `music.play` nie opóźnia banera, a z dwóch
+  banerów przysłanych szybko po sobie wygrywa ten, który przyszedł później.
 - Odpowiedź `ok` znaczy "baner przyjęty i pokazany albo czeka na obudzenie ekranu"
   (pkt 3.4). Nie czeka na pobranie zdjęcia - HA dostaje wynik w ciągu 10 s niezależnie
   od sieci.
@@ -230,6 +235,22 @@ Testy:
   mignięcie, "pim", zamknięcie stuknięciem, baner w nocy przy wygaszonym ekranie
   w obu trybach `wake_screen`, kafelek odświeżający się po nowym ujęciu.
 
+## 6. Model zagrożeń
+
+Zaufane: Home Assistant i jego administratorzy (automatyzacje wywołujące akcję),
+kanał WebSocket zegara z jego tokenem, odpowiedzi `image_proxy`/`camera_proxy` z HA
+zegara. Tekst banera i nazwa encji pochodzą z automatyzacji właściciela; walidujemy
+długości i domenę encji (żeby zły formularz nie rozwalił układu ani nie wysłał zapytania
+pod obcy adres - adres buduje zegar z własnego `url` HA i nazwy encji), ale nie bronimy się
+przed złośliwym HA. Obraz z HA traktujemy jak artwork muzyki: dekodowany przez
+`BitmapFactory` ze skalowaniem i limitem rozmiaru odpowiedzi; niepoprawny obraz = brak
+zdjęcia, nie awaria. Głębsze utwardzanie (podpisy, sanitizacja treści obrazu,
+ograniczanie częstotliwości wywołań akcji) jest poza zakresem tej wersji.
+
+## 7. Rejestr odrzuconych uwag
+
+(pusty)
+
 ## Decyzje projektanta (do sprawdzenia przez właściciela)
 
 Tych rzeczy właściciel nie przesądził; przyjęte tutaj i do zmiany jednym słowem:
@@ -255,3 +276,7 @@ Tych rzeczy właściciel nie przesądził; przyjęte tutaj i do zmiany jednym s�
 - Gdzie w kodzie żyje stan banera (`MainActivity` vs osobna klasa jak `AlertsDrawer`),
   byle logika czasu i łączenia migania była testowalna bez Androida.
 - Treść tłumaczeń akcji w HA i wpisy w README/INSTALL oraz `ha-dashboard.md`.
+
+## Changelog rund
+
+- R1 (codex): `banner.show` poza wspólną kolejką komend i bez `busy` (pkt 2).
