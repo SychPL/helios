@@ -54,6 +54,12 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         main.removeCallbacks(unboost);main.postDelayed(unboost,15_000);
     }
     private final ExecutorService network=Executors.newSingleThreadExecutor();
+    /** SPEC 0.22: tile pictures (a camera can take seconds) and the banner picture each on their own thread, never behind each other. */
+    // Banner pictures: a thread each (bounded by how often automations send banners; each ends within its 13 s of timeouts), so an
+    // older banner's slow picture never holds back the newer one. Tile pictures: two at a time - one slow camera does not stall the
+    // rest, and many cameras on many pages never hold more than two picture buffers (up to 6 MB each) at once.
+    // ponytail: two tile workers; with three or more slow cameras on short refresh the last one waits its turn
+    private final ExecutorService bannerPictures=Executors.newCachedThreadPool(),tilePictures=Executors.newFixedThreadPool(2);
     private final ExecutorService diagnostics=Executors.newSingleThreadExecutor();
     private final ExecutorService audio=Executors.newSingleThreadExecutor();
     private WakeWordListener wakeListener;
@@ -79,6 +85,11 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private final ServiceConnection serviceConnection=new ServiceConnection(){
         @Override public void onServiceConnected(ComponentName name,IBinder binder){
             service=((HeliosService.Local)binder).service();
+            // channel thread: hand over in arrival order and answer at once; a paused panel has nobody to show it to (SPEC 0.22 pkt 2)
+            service.setBannerSink(args->{if(!resumed)return "not_visible";main.post(()->onBanner(args));return null;});
+            BannerModel.Banner alive=banners.current(android.os.SystemClock.elapsedRealtime());
+            if(alive!=null&&alive.imageEntity!=null&&bannerPicture==null)fetchBannerPicture(alive); // recreated while a banner is up: its picture went with the old activity
+            refreshBanner(); // and its blink, which the old activity ended
             if(screensaver.luxKnown())service.setLux(screensaver.lux());
             service.setOnDeviceLost(()->{if(voice!=null)voice.cancelFollowUp();});
             service.setDiagnostics(MainActivity.this::onEvent);
@@ -104,14 +115,14 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             });
             if(resumed)attachHa();
         }
-        @Override public void onServiceDisconnected(ComponentName name){if(service!=null)service.setMusicListener(null);service=null;attachedTo=null;}
+        @Override public void onServiceDisconnected(ComponentName name){if(service!=null){service.setMusicListener(null);service.setBannerSink(null);}service=null;attachedTo=null;}
     };
     private final HaDashboardClient.Listener haListener=new HaDashboardClient.Listener(){
         private void update(Runnable action){final int generation=attachGeneration;main.post(()->{if(resumed&&attachedTo!=null&&generation==attachGeneration)action.run();});}
         @Override public void onDashboard(JSONObject raw,DashboardSpec received,Map<String,EntityStates.Entity> snapshot,String issue){
             update(()->{
                 if(received!=null&&(specRaw==null||!raw.toString().equals(specRaw.toString()))){
-                    spec=received;specRaw=raw;visibility.clear();alertOffs.clear();silencedBlinks.clear();closePanel();dashboard.setSpec(spec,MainActivity.this::tap);
+                    spec=received;specRaw=raw;visibility.clear();alertOffs.clear();silencedBlinks.clear();pictureKeys.clear();pictureDue.clear();closePanel();dashboard.setSpec(spec,MainActivity.this::tap);
                     onEvent("dashboard_configured","items="+spec.items.size());
                 }
                 if(received==null&&specRaw==null){spec=DashboardSpec.fallback();dashboard.setSpec(spec,MainActivity.this::tap);}
@@ -130,13 +141,28 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private DashboardSpec.Item panelItem;
     private Runnable panelRefresh; // re-renders the open cover panel from the latest states (both rows, button availability)
     private AssistClient voice;
-    private boolean resumed,busy,recording,pendingVoice,pairing;
+    private volatile boolean resumed; // read on the channel thread by the banner sink
+    private boolean busy,recording,pendingVoice,pairing;
+    /**
+     * SPEC 0.22: banners from HA - one slot, newest wins; the picture of the banner up and its time of arrival. Static, so a
+     * recreated activity (the Language entry, a system configuration change) keeps a banner HA will not send again.
+     * ponytail: one process, one panel; move it into HeliosService if the app ever shows a second activity.
+     */
+    private static final BannerModel banners=new BannerModel();
+    private static android.graphics.Bitmap bannerPicture;private static String bannerReceived="";
+    /** The newest activity: a banner the channel already answered ok, posted to one being recreated, is handed on to it. */
+    private static java.lang.ref.WeakReference<MainActivity> current=new java.lang.ref.WeakReference<>(null);
+    private BannerWindow bannerWindow;
+    private final Runnable bannerTick=this::refreshBanner;
+    /** SPEC 0.22 pkt 4, image tiles by item id: what the shown picture belongs to (an image state), when a camera is due, fetches in flight. */
+    private final Map<String,String> pictureKeys=new HashMap<>();private final Map<String,Long> pictureDue=new HashMap<>();private final Set<String> pictureFetching=new HashSet<>();
     private final Runnable tick=new Runnable(){public void run(){
         Date now=new Date();
         Locale language=I18n.locale();
         String weekday=new SimpleDateFormat("EEEE",language).format(now),date=new SimpleDateFormat("d MMMM",language).format(now);
         dashboard.clock(new SimpleDateFormat("HH:mm",Locale.ROOT).format(now),weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
         applyScreensaver();
+        refreshPictures(); // cameras are due by time, not by state
         if(resumed)main.postDelayed(this,1000);
     }};
 
@@ -168,6 +194,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(navigation.isShowing())return "menu";
         if(library!=null&&library.isShowing())return I18n.t("biblioteka");
         if(dashboard.musicOverlay().isOpen())return I18n.t("odtwarzacz");
+        if(banners.visible(android.os.SystemClock.elapsedRealtime(),dashboard.nightVisible()))return I18n.t("baner"); // SPEC 0.22 pkt 3.4: whatever notifications_block says
         if(connectionIssue!=null)return I18n.t("brak HA: ")+connectionIssue;
         if(configIssue!=null)return I18n.t("konfiguracja: ")+configIssue;
         // A conditional tile is this panel's notification. Whether one holds the panel up is the house's call:
@@ -189,6 +216,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         lastWait=wait;
         if(night==dashboard.nightVisible())return;
         dashboard.night(night);
+        refreshBanner(); // a banner that waited behind the night clock comes up with the panel (pkt 3.4)
         // One arbiter of brightness, or the touch boost fights the night clock. Dimming to nothing is right in a
         // dark bedroom and wrong in daylight, where it would hide the slideshow instead of showing it.
         if(night&&screensaver.mode()==ScreensaverPolicy.Mode.DARK){main.removeCallbacks(unboost);dim();}
@@ -204,6 +232,104 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     }
     /** Leaves the night clock now: a touch, the wake word, anything that owes the user a visible panel. */
     private void wakePanel(){screensaver.interaction();applyScreensaver();boostBrightness();}
+    /** A panel or menu just took the focus: the banner goes back above it (SPEC 0.22 pkt 3.1); the banner itself never takes focus. */
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        if(!hasFocus&&bannerWindow!=null)bannerWindow.raise();
+    }
+
+    // --- banner from HA (SPEC 0.22) ---
+    /** Accepted as soon as the channel said ok: a pause in between keeps it, and it shows on return if its time has not run out. */
+    private void onBanner(JSONObject args){
+        if(isDestroyed()){ // recreated between the channel's ok and this message: the new activity shows it, or finds it when it binds
+            MainActivity next=current.get();
+            if(next!=null&&next!=this&&!next.isDestroyed())next.onBanner(args);
+            else{banners.accept(args,android.os.SystemClock.elapsedRealtime());bannerPicture=null;bannerReceived=new java.text.SimpleDateFormat("HH:mm",I18n.locale()).format(new Date());}
+            return;
+        }
+        BannerModel.Banner b=banners.accept(args,android.os.SystemClock.elapsedRealtime());
+        bannerPicture=null;bannerReceived=new java.text.SimpleDateFormat("HH:mm",I18n.locale()).format(new Date());
+        onEvent("banner",(b.imageEntity==null?"":b.imageEntity+" ")+"duration_s="+(b.expiresAt-b.receivedAt)/1000+(b.wake?"":" no_wake")+(b.blink?" blink":"")+(b.sound?" sound":""));
+        if(b.sound)beep(); // once, on arrival, even if the banner waits behind the night clock (pkt 3.5)
+        if(b.imageEntity!=null)fetchBannerPicture(b);
+        if(b.wake)wakePanel();
+        refreshBanner();
+    }
+    /** Shows, hides or keeps the banner window for this moment, re-arms its end and sets the lamp. */
+    private void refreshBanner(){
+        if(bannerWindow==null)return;
+        main.removeCallbacks(bannerTick);
+        long now=android.os.SystemClock.elapsedRealtime();
+        BannerModel.Banner b=banners.current(now);
+        if(b!=null&&resumed&&banners.visible(now,dashboard.nightVisible()))bannerWindow.show(b,bannerReceived,bannerPicture);else bannerWindow.hide();
+        if(b!=null)main.postDelayed(bannerTick,Math.max(1,b.expiresAt-now));else bannerPicture=null;
+        updateBlink();
+    }
+    private void fetchBannerPicture(BannerModel.Banner b){
+        final JSONObject conn=config;if(conn==null)return;
+        bannerPictures.execute(()->{
+            android.graphics.Bitmap bitmap=null;String failure=null;
+            try{bitmap=HeliosService.fetchPicture(conn,BannerModel.imagePath(b.imageEntity),640);}catch(Exception e){failure=e.getMessage();}
+            final android.graphics.Bitmap result=bitmap;final String why=failure;
+            main.post(()->{
+                BannerModel.Banner current=banners.current(android.os.SystemClock.elapsedRealtime());
+                if(current==null||current.id!=b.id){if(result==null)onEvent("banner_picture","failed "+b.imageEntity+" "+why);return;} // a newer banner took the slot
+                if(result==null){onEvent("banner_picture","failed "+b.imageEntity+" "+why);bannerWindow.dropPicture(b.id);return;} // the banner stays, text only
+                bannerPicture=result;bannerWindow.picture(b.id,result);
+            });
+        });
+    }
+    /**
+     * Image tiles (SPEC 0.22 pkt 4): an image entity is fetched again when its state - the time of the shot - changes, never on
+     * an attribute (HA turns its access_token every 5 minutes); a camera every `refresh` seconds while the panel is up.
+     */
+    private void refreshPictures(){
+        if(spec==null||!resumed||config==null||dashboard.nightVisible())return;
+        long now=android.os.SystemClock.elapsedRealtime();
+        for(DashboardSpec.Item i:spec.allItems()){
+            if(!"image".equals(i.type)||pictureFetching.contains(i.id))continue;
+            if(i.refresh>0){
+                Long due=pictureDue.get(i.id);if(due!=null&&now<due)continue;
+                pictureDue.put(i.id,now+i.refresh*1000L);fetchTilePicture(i);
+            }else{
+                EntityStates.Entity e=states.get(i.entity);
+                if(e==null||!e.known()){pictureKeys.remove(i.id);continue;} // back from unavailable, even to the same shot: fetch it again
+                if(e.state.equals(pictureKeys.get(i.id)))continue;
+                pictureKeys.put(i.id,e.state);fetchTilePicture(i); // a failed shot is retried with the next one, not in a loop
+            }
+        }
+    }
+    private void fetchTilePicture(DashboardSpec.Item item){
+        final JSONObject conn=config;pictureFetching.add(item.id);
+        tilePictures.execute(()->{
+            android.graphics.Bitmap bitmap=null;String failure=null;
+            try{bitmap=HeliosService.fetchPicture(conn,BannerModel.imagePath(item.entity),640);}catch(Exception e){failure=e.getMessage();}
+            final android.graphics.Bitmap result=bitmap;final String why=failure;
+            main.post(()->{
+                pictureFetching.remove(item.id);
+                if(spec==null||isDestroyed())return;
+                DashboardSpec.Item now=null;for(DashboardSpec.Item i:spec.allItems())if(i.id.equals(item.id))now=i;
+                if(now==null||!"image".equals(now.type)||!item.entity.equals(now.entity))return; // the document changed under the fetch: not this tile's picture any more
+                if(result==null)onEvent("tile_picture","failed "+item.entity+" "+why);
+                dashboard.picture(item.id,result);
+            });
+        });
+    }
+    private void beep(){
+        try{
+            android.media.ToneGenerator tone=new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC,70);
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP,150);main.postDelayed(tone::release,500);
+        }catch(RuntimeException ignored){} // no tone generator is a silent banner, not a failed one
+    }
+    /**
+     * The dock lamp blinks while an important warning (SPEC 0.20 pkt 4b/4c) lasts on a visible panel, or while a banner asking
+     * for it (SPEC 0.22 pkt 3.5) lives - shown, waiting behind the night clock or behind another app.
+     */
+    private void updateBlink(){
+        if(service==null)return;
+        boolean alerts=resumed&&spec!=null&&AlertsModel.blink(spec.allItems(),states,live,silencedBlinks);
+        service.alertBlink(alerts||banners.blink(android.os.SystemClock.elapsedRealtime()));
+    }
     /** Home Assistant is the source of truth for the night clock (SPEC 0.14); the menu only shows the reading. */
     private void applyScreensaverConfig(Appearance.Screensaver config){
         if(config==null)return;
@@ -221,6 +347,8 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         dashboard=new DashboardView(this);setContentView(dashboard);
+        bannerWindow=new BannerWindow(this,id->{banners.dismiss(id);onEvent("banner_closed","tap");refreshBanner();});
+        current=new java.lang.ref.WeakReference<>(this);
         sensors=(android.hardware.SensorManager)getSystemService(Context.SENSOR_SERVICE);
         lightSensor=sensors==null?null:sensors.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT);
         // a clock without a working light sensor simply never dims: the panel behaves exactly as before
@@ -272,16 +400,17 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         // the reading from before we went away says nothing about the room we came back to
         screensaver.forget();
         if(sensors!=null&&lightSensor!=null)sensors.registerListener(light,lightSensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
-        tick.run();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
-    @Override public void onPause(){resumed=false;if(service!=null)service.alertBlink(false); // no blink for a panel nobody can see or answer
+        tick.run();refreshBanner();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
+    @Override public void onPause(){resumed=false;updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
         if(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type)))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null)sensors.unregisterListener(light);
         // the night clock goes away with its dimming: hiding the layer alone would leave the panel at 0.01
         screensaver.forget();dashboard.night(false);restoreBrightness();
+        refreshBanner(); // hides the window, keeps its end (and the end of its blink) armed; back on resume if its time has not run out
         detachHa();stopWake();main.removeCallbacks(tick);if(voice!=null)voice.cancel();super.onPause();}
-    @Override public void onDestroy(){main.removeCallbacks(toolsPoll);if(navigation!=null)navigation.close();closePanel();closeOnboarding();if(library!=null)library.close();
+    @Override public void onDestroy(){main.removeCallbacks(toolsPoll);main.removeCallbacks(bannerTick);if(bannerWindow!=null)bannerWindow.hide();if(service!=null){service.setBannerSink(null);service.alertBlink(false);} // nobody left to end a blinkif(navigation!=null)navigation.close();closePanel();closeOnboarding();if(library!=null)library.close();
         // the service outlives this activity: a listener left behind holds the old view and its bitmaps
-        if(service!=null){service.setMusicListener(null);service.setAppearanceListener(null);}detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();diagnostics.shutdown();super.onDestroy();}
+        if(service!=null){service.setMusicListener(null);service.setAppearanceListener(null);}detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();bannerPictures.shutdownNow();tilePictures.shutdownNow();diagnostics.shutdown();super.onDestroy();}
     private void manualTalk(){
         if(config==null||config.optBoolean("auth_invalid",false)){connect();return;}
         if(busy){if(recording)voice.finishSpeech();else voice.cancel();return;}
@@ -371,8 +500,9 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         String issue=connectionIssue!=null?connectionIssue:configIssue;
         dashboard.setIssue(issue);navigation.status(issue==null?I18n.t("HA: połączono, dane aktualne"):issue);
         dashboard.render(states,visibility,live);
+        refreshPictures();
         observeAlertOffs();
-        if(service!=null)service.alertBlink(resumed&&spec!=null&&AlertsModel.blink(spec.allItems(),states,live,silencedBlinks)); // SPEC 0.20 pkt 4b/4c
+        updateBlink();
         if(panelRefresh!=null)panelRefresh.run();
     }
     private String coverTitle(DashboardSpec.Item item){

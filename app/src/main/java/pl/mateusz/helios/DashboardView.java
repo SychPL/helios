@@ -150,7 +150,7 @@ public final class DashboardView extends FrameLayout {
     }
 
     public void setSpec(DashboardSpec spec,Actions actions){
-        this.spec=spec;this.actions=actions;dayPlans.clear();
+        this.spec=spec;this.actions=actions;dayPlans.clear();failedPictures.clear();pictures.clear();
         if(page>=spec.pages.size())page=0;
         buildPage();
     }
@@ -276,7 +276,19 @@ public final class DashboardView extends FrameLayout {
         public String time(){return time;}public String weekday(){return weekday;}public String date(){return date;}public String musicInfo(){return musicInfo;}public long now(){return System.currentTimeMillis();}
         public Tomorrow tomorrow(){return tomorrow;}
         public DayPlan dayPlan(String id){return dayPlans.get(id);}
+        public boolean pictureFailed(String id){return failedPictures.contains(id);}
     };
+    /** SPEC 0.22 pkt 4: image tiles whose last fetch failed; their last good picture stays under "Brak danych". */
+    private final Set<String> failedPictures=new HashSet<>();
+    /** The last good picture per image tile, kept here because a page swipe rebuilds the tiles. */
+    private final Map<String,android.graphics.Bitmap> pictures=new HashMap<>();
+    /** The picture of an image tile from MainActivity; null = that fetch failed. */
+    public void picture(String id,android.graphics.Bitmap bitmap){
+        boolean changed=bitmap==null?failedPictures.add(id):failedPictures.remove(id);
+        if(bitmap!=null)pictures.put(id,bitmap);
+        Tile t=tiles.get(id);if(t!=null&&t.picture!=null&&bitmap!=null)t.picture(bitmap);
+        if(changed&&lastStates!=null)render(lastStates,lastVisibility,lastLive);
+    }
     /** The frame every card shares: grid box, theme, pending spinner, accessibility. What it shows comes from CardBodies, how it taps from CardDefinition. */
     private final class Tile extends FrameLayout {
         final DashboardSpec.Item item;
@@ -287,6 +299,7 @@ public final class DashboardView extends FrameLayout {
         final IconView icon;
         final IconView valueIcon; // BIG_FIT only: the icon in front of the big value, null for every other layout
         final TextView title,value,detail,detail2;
+        final ImageView picture; // PICTURE only (SPEC 0.22): fills the tile under the title and the age of the shot
         final LinearLayout readings;
         final List<TextView> readingLabels=new ArrayList<>(),readingValues=new ArrayList<>();
         final ProgressBar spinner;
@@ -341,6 +354,13 @@ public final class DashboardView extends FrameLayout {
                     readings.addView(row);readingLabels.add(labelText);readingValues.add(reading);
                 }
             }
+            picture=def.layout==CardDefinition.Layout.PICTURE?new ImageView(getContext()):null;
+            if(picture!=null){
+                picture.setScaleType(ImageView.ScaleType.CENTER_CROP); // the tile is not the camera's shape: fill it, centred (the banner shows the whole scene)
+                addView(picture,0,new LayoutParams(-1,-1));setClipToOutline(true); // the rounded background clips the photo too
+                value.setVisibility(GONE);column.setGravity(Gravity.BOTTOM);
+                android.graphics.Bitmap kept=pictures.get(item.id);if(kept!=null)picture.setImageBitmap(kept);
+            }
             spinner=new ProgressBar(getContext());spinner.setIndeterminate(true);spinner.setVisibility(GONE);addView(spinner,new LayoutParams(-2,-2,Gravity.TOP|Gravity.END));
             // The type's own word ("Pogoda") is not worth a line above a tile that already shows a weather icon;
             // a title someone wrote in the YAML still shows. The description keeps the word either way.
@@ -350,6 +370,12 @@ public final class DashboardView extends FrameLayout {
             if(item.interactive()){setClickable(true);setFocusable(true);setOnClickListener(v->{if(actions!=null&&!voidTap)actions.onTap(item);});}
             theme();
             if(clock)clock();
+        }
+        void picture(android.graphics.Bitmap bitmap){picture.setImageBitmap(bitmap);overPicture();}
+        /** Text over a photo: white with a dark shadow, readable in either theme; the theme colours while there is none. */
+        private void overPicture(){
+            if(picture==null||picture.getDrawable()==null)return;
+            for(TextView v:new TextView[]{title,detail}){v.setTextColor(0xFFFFFFFF);v.setShadowLayer(4*scale,0,scale,0xCC000000);}
         }
         private TextView line(Typeface face,int lines){TextView t=new TextView(getContext());t.setTypeface(face);t.setMaxLines(lines);t.setEllipsize(TextUtils.TruncateAt.END);t.setIncludeFontPadding(false);return t;}
         /** Over a photo: information tiles keep 92% of the surface colour, the clock a 70% black veil (SPEC 0.8b pkt 6); plain colour otherwise. */
@@ -370,6 +396,7 @@ public final class DashboardView extends FrameLayout {
                 if(tp.leftMargin!=gap){tp.leftMargin=gap;title.setLayoutParams(tp);}
             }
             head.setVisibility(title.getText().length()==0&&(inlineIcon||shownIcon==null)?GONE:VISIBLE);
+            overPicture();
             if(shownIcon!=null)icon.set(shownIcon,attention?Theme.ATTENTION:accent?t.accent:t.muted);
             rule.setBackgroundColor((0x33<<24)|(t.muted&0xFFFFFF));
         }

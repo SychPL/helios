@@ -210,6 +210,35 @@ części, bez ukrywania drugiego źródła.
 Kontrakt odpowiedzi opisują dokumentacje HA: [kalendarz](https://www.home-assistant.io/actions/calendar.get_events/)
 i [lista zadań](https://www.home-assistant.io/actions/todo.get_items/).
 
+## Obraz `image` i baner z HA (Helios 0.22)
+
+Kafelek pokazuje ostatnie ujęcie encji `image.*` (np. `image.camera_front_person`
+z Frigate - ostatnia wykryta osoba) albo klatkę z `camera.*`. Zdjęcie wypełnia
+kafelek z przycięciem do środka, na dole jest wiek ujęcia („teraz”, „N min temu”,
+potem godzina). Szczegóły: [SPEC-0.22-baner.md](SPEC-0.22-baner.md).
+
+```yaml
+- id: kurier
+  type: image
+  column: 3
+  row: 1
+  width: 2
+  height: 2
+  entity: image.camera_front_person   # image.* albo camera.*
+  title: Front                        # opcjonalnie, domyślnie bez tytułu
+  refresh: 10                         # tylko camera.*: co ile sekund (5-3600, domyślnie 10)
+```
+
+- `image.*`: nowe zdjęcie przy każdej zmianie stanu encji (nowe ujęcie); zmiana samego
+  atrybutu `access_token` niczego nie pobiera.
+- `camera.*`: klatka co `refresh` sekund, tylko gdy panel jest widoczny.
+- Encja nieznana albo nieudane pobranie: ostatnie dobre zdjęcie zostaje, a pod nim
+  `Brak danych`.
+
+Typ wymaga Heliosa 0.22.0. Baner wyskakujący nad pulpitem wywołuje automatyzacja akcją
+`helios.show_banner` z integracji ha-helios (tytuł, tekst, opcjonalne zdjęcie z encji
+`image.*`/`camera.*`, czas, mignięcie lampki, krótki sygnał, budzenie ekranu).
+
 ## Sterowanie i bezpieczeństwo
 
 Zegar wywołuje wyłącznie usługi przypisane w kodzie do intencji (`ActionPolicy`): `toggle`/`turn_on`/`turn_off` w domenach przełączalnych, `cover.open_cover`/`stop_cover`/`close_cover`, `lock.lock`/`unlock`, `script.turn_on`, `scene.turn_on`, `input_button.press`, `button.press` oraz `light.turn_off` dla `off_entity` (także w źródłach kafelka `alerts`) i `turn_on`/`press` dla `done_entity` źródła `alerts` - zawsze dla encji wpisanej w YAML. Nazwy usług, cele ani dane usług nie pochodzą z konfiguracji; konfiguracja może natomiast uruchomić jawnie wybrany `script`/`scene`, którego skutki należą do HA. Polecenie nie jest ponawiane ani kolejkowane offline; brak odpowiedzi HA w 10 s daje komunikat. Token na zegarze ma prawa użytkownika HA, więc użyj dedykowanego użytkownika bez uprawnień administratora.

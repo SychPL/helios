@@ -147,6 +147,10 @@ public final class HeliosService extends Service {
     }
     /** SPEC 0.20 pkt 4b: the dashboard says whether an important warning is active; the lamp blinks while it is. */
     void alertBlink(boolean on){dock.setBlink(on);}
+    /** SPEC 0.22: the panel takes banners from HA; show() runs on the channel thread and must only hand the banner over. */
+    interface BannerSink{String show(JSONObject args);}
+    private volatile BannerSink bannerSink;
+    void setBannerSink(BannerSink sink){bannerSink=sink;}
     void setOnDeviceLost(Runnable action){onDeviceLost=action;}
     void setOnDeviceChanged(Consumer<String> action){onDeviceChanged=action;}
     void setAppearanceListener(AppearanceListener listener){appearanceListener=listener;if(listener!=null)listener.onAppearance(appearance,background);}
@@ -204,6 +208,30 @@ public final class HeliosService extends Service {
             return null;
         }catch(Exception e){return e.getClass().getSimpleName();}
         finally{if(c!=null)c.disconnect();tmp.delete();}
+    }
+    static final int PICTURE_MAX_BYTES=6*1024*1024;
+    /**
+     * SPEC 0.22: the picture HA serves for an image or camera entity, shrunk while decoding. Origin from the pairing only, the
+     * path from a validated entity id only, the token in the header only - never in a URL or a log line. Throws with a short code.
+     */
+    static android.graphics.Bitmap fetchPicture(JSONObject conn,String path,int maxSide) throws java.io.IOException {
+        java.net.HttpURLConnection c=null;
+        try{
+            java.net.URI origin=java.net.URI.create(conn.optString("url",""));
+            c=(java.net.HttpURLConnection)new java.net.URL(origin.getScheme()+"://"+origin.getRawAuthority()+path).openConnection();
+            c.setConnectTimeout(5000);c.setReadTimeout(8000);c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("Authorization","Bearer "+conn.optString("token",""));
+            int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("http_"+code);
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+            try(java.io.InputStream in=c.getInputStream()){
+                byte[] chunk=new byte[16384];int n;
+                while((n=in.read(chunk))!=-1){if(out.size()+n>PICTURE_MAX_BYTES)throw new java.io.IOException("too_large");out.write(chunk,0,n);}
+            }
+            android.graphics.Bitmap bitmap=decodeScaled(out.toByteArray(),maxSide);
+            if(bitmap==null)throw new java.io.IOException("not_an_image");
+            return bitmap;
+        }catch(IllegalArgumentException e){throw new java.io.IOException("bad_url");}
+        finally{if(c!=null)c.disconnect();}
     }
     static android.graphics.Bitmap decodeBackground(java.io.File file,int fx,int fy){
         try{
@@ -465,11 +493,13 @@ public final class HeliosService extends Service {
             return AccentColor.average(pixels);
         }catch(Exception e){return 0;}
     }
-    static android.graphics.Bitmap decodeCover(byte[] bytes){
+    static android.graphics.Bitmap decodeCover(byte[] bytes){return decodeScaled(bytes,320);}
+    /** Decodes at the first power-of-two sample that brings the longer side to maxSide or below: the clock has little memory. */
+    static android.graphics.Bitmap decodeScaled(byte[] bytes,int maxSide){
         android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
         android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
         if(o.outWidth<=0||o.outHeight<=0)return null;
-        int sample=1;while(Math.max(o.outWidth,o.outHeight)/sample>320)sample*=2;
+        int sample=1;while(Math.max(o.outWidth,o.outHeight)/sample>maxSide)sample*=2;
         android.graphics.BitmapFactory.Options d=new android.graphics.BitmapFactory.Options();d.inSampleSize=sample;
         return android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,d);
     }
@@ -550,6 +580,7 @@ public final class HeliosService extends Service {
             case "lamp.turn_off":if(dock.unavailable()!=null)return "dock_unavailable";dock.turnOff();return null;
             case "lamp.set_brightness":if(dock.unavailable()!=null)return "dock_unavailable";dock.setBrightness(args.getInt("level"));return null;
             case "audio.set_device_volume":volume.set(args.getInt("percent"));return null;
+            case "banner.show":{BannerSink sink=bannerSink;return sink==null?"not_visible":sink.show(args);} // SPEC 0.22: no panel bound = nobody to show it to
             case "music.play":case "music.pause":case "music.stop":{ // Assist "wyłącz muzykę" through the HA media_player: the local transport, same path as the panel buttons
                 if(sendspin==null&&ma==null)return "no_music";
                 final String transport=command.substring("music.".length());

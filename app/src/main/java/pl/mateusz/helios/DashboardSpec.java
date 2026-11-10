@@ -57,6 +57,7 @@ final class DashboardSpec {
         String loadEntity,batteryEntity;
         /** Read-only day plan sources; todo is optional. */
         String calendarEntity,todoEntity;
+        int refresh; // image: seconds between camera pictures; 0 for an image entity, whose state changes with each shot
         /** alerts (SPEC 0.20): the warnings in config order, and the card shown in their place while none applies (null = none). */
         List<Source> sources=Collections.emptyList();Item empty;
         final int column,row,width,height;
@@ -229,6 +230,12 @@ final class DashboardSpec {
             out.loadEntity=string(o,"load_entity",true,128);
             if(!out.loadEntity.matches("sensor\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("load_entity wymaga encji sensor"));
             if(o.has("battery_entity")){out.batteryEntity=string(o,"battery_entity",true,128);if(!out.batteryEntity.matches("sensor\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("battery_entity wymaga encji sensor"));}
+        }
+        if(type.equals("image")){ // SPEC 0.22 pkt 4, the same messages as the editor in ha-helios
+            if(!entity.matches("(image|camera)\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("Element ")+id+I18n.t(" wymaga encji z domeny ")+"image"+I18n.t(" albo ")+"camera");
+            boolean camera=entity.startsWith("camera.");
+            if(o.has("refresh")&&!camera)throw new IllegalArgumentException(I18n.t("refresh tylko dla encji camera"));
+            out.refresh=camera?(o.has("refresh")?integer(o,"refresh",5,3600):10):0;
         }
         if(allowed.contains("calendar_entity")){
             out.calendarEntity=string(o,"calendar_entity",true,128);

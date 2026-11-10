@@ -28,7 +28,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
     static final int PROTOCOL=2;
     static volatile long MIN_PUBLISH_INTERVAL_MS=100;
     static final long[] RESUBSCRIBE_DELAYS_MS={2000,5000,10000,30000};
-    static final List<String> COMMANDS=Arrays.asList("lamp.turn_on","lamp.turn_off","lamp.set_brightness","audio.set_device_volume","music.play","music.pause","music.stop");
+    static final List<String> COMMANDS=Arrays.asList("lamp.turn_on","lamp.turn_off","lamp.set_brightness","audio.set_device_volume","music.play","music.pause","music.stop","banner.show");
     private final HaDashboardClient ha;
     private final Supplier<Telemetry> telemetry;
     private final CommandHandler handler;
@@ -142,6 +142,11 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
         JSONObject args=event.optJSONObject("args");if(args==null)args=new JSONObject();
         String invalid=validate(command,args);
         if(invalid!=null){result(gen,requestId,"error",invalid);return;}
+        if(command.equals("banner.show")){ // SPEC 0.22 pkt 2: never behind the hardware queue, never busy; the handler only hands it to the UI thread, so arrival order is screen order
+            if(gen!=generation)return;
+            String code;try{code=handler.execute(command,args);}catch(Exception e){code=e.getClass().getSimpleName();}
+            result(gen,requestId,code==null?"ok":"error",code);return;
+        }
         String resource=command.startsWith("lamp.")?"lamp":command.startsWith("music.")?"music":"volume";
         if(!busy.add(resource)){result(gen,requestId,"busy",resource);return;}
         final JSONObject finalArgs=args;
@@ -161,6 +166,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
         switch(command){
             case "lamp.set_brightness":{Object level=args.opt("level");return level instanceof Integer&&(Integer)level>=1&&(Integer)level<=10?null:"invalid_args";}
             case "audio.set_device_volume":{Object percent=args.opt("percent");return percent instanceof Integer&&(Integer)percent>=0&&(Integer)percent<=100?null:"invalid_args";}
+            case "banner.show":return BannerModel.validate(args);
             default:return null;
         }
     }

@@ -249,7 +249,21 @@ ograniczanie częstotliwości wywołań akcji) jest poza zakresem tej wersji.
 
 ## 7. Rejestr odrzuconych uwag
 
-(pusty)
+- Code R1 (codex), uwaga do pkt 3.1: okno otwarte z wnętrza już otwartego panelu
+  (np. potwierdzenie w szufladzie Uwag) może przykryć baner, bo nie zabiera aktywności
+  fokusu, a tylko na tej zmianie baner wraca na wierzch. Przyjęte jako ograniczenie:
+  użytkownik w tej chwili sam obsługuje panel, a stuknięcie w baner albo zamknięcie
+  potwierdzenia przywraca widok; pełne rozwiązanie wymagałoby haków w każdym oknie.
+- Code R6 (codex), uwaga do pkt 4: gdy stan `image.*` zmieni się w trakcie pobierania
+  poprzedniego ujęcia, kafelek może przez chwilę pokazać starsze zdjęcie z czasem nowego.
+  Przyjęte: zapamiętany klucz to stan sprzed zmiany, więc najbliższy tik (co sekundę)
+  widzi nowszy stan i pobiera nowe ujęcie od razu - rozbieżność trwa sekundy, nie zostaje.
+- Code R7 (codex), uwaga do pkt 3.5: zakończenie aktywności (Wstecz na panelu) gasi miganie
+  trwającego banera. Przyjęte: to świadoma akcja przy zegarze, więc baner został zauważony
+  (jak przy stuknięciu, które go zamyka); panel kończy się razem ze swoją sygnalizacją.
+  Sam baner zostaje w pamięci procesu i wraca z miganiem, jeśli panel otworzy się przed
+  końcem jego czasu. Inaczej niż przy przejściu do innej aplikacji (pkt 3.5, Code R2),
+  gdzie panel tylko czeka w tle.
 
 ## Decyzje projektanta (do sprawdzenia przez właściciela)
 
@@ -280,3 +294,17 @@ Tych rzeczy właściciel nie przesądził; przyjęte tutaj i do zmiany jednym s�
 ## Changelog rund
 
 - R1 (codex): `banner.show` poza wspólną kolejką komend i bez `busy` (pkt 2).
+- Code R1 (codex): baner wraca nad panel otwarty po nim; baner przyjęty tuż przed pauzą
+  nie ginie; spóźnione zdjęcie po zmianie encji kafelka jest odrzucane.
+- Code R2 (codex): zdjęcia banera i kafelków na osobnych wątkach (nie czekają na siebie ani
+  na inne zapytania); miganie banera trwa do jego końca także przy panelu w tle; nieudane
+  zdjęcie zwija baner do samego tekstu.
+- Code R3 (codex): godzina ujęcia zmienia się w datę o północy; baner (z miganiem i zdjęciem)
+  przeżywa odtworzenie aktywności, np. zmianę języka w menu.
+- Code R4 (codex): zdjęcie banera pobierane od razu, bez kolejki za zdjęciem starszego banera;
+  kafelek bez danych pokazuje ikonę (`mdi:image` / `mdi:cctv`).
+- Code R5 (codex): baner potwierdzony tuż przed odtworzeniem aktywności trafia do nowej;
+  każde pobranie zdjęcia (kafelek, baner) na własnym wątku.
+- Code R8 (codex): kafelki pobierają najwyżej dwa zdjęcia naraz (pamięć przy wielu kamerach),
+  baner dalej bez kolejki; encja wracająca z `unavailable` pobiera zdjęcie od nowa, także
+  dla tego samego ujęcia; porażka zdjęcia starszego banera nie zwija nowszego.
