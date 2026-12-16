@@ -46,7 +46,7 @@ final class DayPlan {
                 if(start==null||end==null||!end.isAfter(now)||!start.isBefore(now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()))continue;
                 if(earliest==null||start.isBefore(earliest)){
                     boolean allDay=raw.length()==10;
-                    event=new Event(summary,allDay?"":DateTimeFormatter.ofPattern("HH:mm",Locale.ROOT).format(start.atZone(zone)),allDay);
+                    event=new Event(summary,allDay?"":time(start.atZone(zone)),allDay);
                     earliest=start;
                 }
             }
@@ -59,6 +59,9 @@ final class DayPlan {
             }
         }
         return new DayPlan(event,tasks,calendarEvents!=null,todoEntity==null||todoItems!=null);
+    }
+    private static String time(ZonedDateTime at){
+        return TimeText.is24Hour()?DateTimeFormatter.ofPattern("HH:mm",Locale.ROOT).format(at):TimeText.twelveHour(at.getHour(),at.getMinute(),true,I18n.locale());
     }
     private static JSONObject entry(JSONObject message,String entity){
         if(message==null||!message.optBoolean("success"))return null;
