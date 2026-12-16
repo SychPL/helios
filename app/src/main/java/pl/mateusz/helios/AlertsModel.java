@@ -96,7 +96,8 @@ final class AlertsModel {
         java.time.ZoneId z=zone.toZoneId();
         java.time.ZonedDateTime then=java.time.Instant.ofEpochMilli(at).atZone(z);
         long days=java.time.temporal.ChronoUnit.DAYS.between(then.toLocalDate(),java.time.Instant.ofEpochMilli(now).atZone(z).toLocalDate());
-        String hm=then.getHour()+":"+String.format(Locale.ROOT,"%02d",then.getMinute());
+        String hm=TimeText.is24Hour()?then.getHour()+":"+String.format(Locale.ROOT,"%02d",then.getMinute())
+            :TimeText.twelveHour(then.getHour(),then.getMinute(),true,I18n.locale());
         if(days<=0)return I18n.t("Aktywne od ")+hm; // today, or a clock a little behind HA's
         if(days==1)return I18n.t("Aktywne od wczoraj ")+hm;
         return I18n.t("Aktywne od ")+then.getDayOfMonth()+" "+I18n.t(MONTHS[then.getMonthValue()-1])+" "+hm;
