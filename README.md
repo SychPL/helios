@@ -193,9 +193,12 @@ Full walkthrough with screenshots: [docs/ha-integration.md](docs/ha-integration.
 
 ## Build
 
+For a release, start from a clean checkout. Use separate output directories
+for emulator and device builds and finish one build before starting the next.
+
 ```bash
 export JAVA_HOME="/path/to/jbr"        # the JDK that ships with Android Studio
-./gradlew testDebugUnitTest assembleDebug lintDebug
+./gradlew clean testDebugUnitTest assembleDebug lintDebug
 ```
 
 `local.properties` points at your Android SDK; platform 35 and build-tools
