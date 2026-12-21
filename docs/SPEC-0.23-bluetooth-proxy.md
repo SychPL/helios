@@ -1,8 +1,7 @@
 # SPEC 0.23 - zegar jako proxy Bluetooth dla Home Assistant
 
-Status: zaimplementowane w obu repozytoriach (2026-11-11, gałęzie `feat/bt-proxy-0.23`), testy
-automatyczne przechodzą, **na zegarze jeszcze nie uruchomione**. Wersje: Helios 0.23.0,
-ha-helios 0.23.0. Punkty oznaczone "do sprawdzenia" czekają na pierwsze uruchomienie na sprzęcie.
+Funkcja z wersji roboczej 0.23 jest częścią publicznego wydania 0.24 obu projektów.
+Wyniki weryfikacji na sprzęcie i ograniczenia opisuje punkt 4.
 
 ## Po co
 
@@ -10,9 +9,9 @@ Zegar może udostępnić Home Assistant dodatkowy skaner BLE i połączenia GATT
 Przykładowy scenariusz to czujnik, który rozgłasza swoją obecność, ale do przekazania
 danych potrzebuje połączenia z odbiornikiem w tym samym pomieszczeniu.
 
-"Pełne proxy" znaczy tu: HA widzi zegar jako zdalny adapter Bluetooth z wolnymi slotami
-połączeń, a dowolna integracja Bluetooth w HA działa przez niego bez żadnej zmiany w swoim
-kodzie.
+HA widzi zegar jako zdalny adapter Bluetooth z wolnymi slotami połączeń.
+Integracje korzystające z mechanizmu Bluetooth w HA mogą użyć go bez własnego
+protokołu komunikacji z zegarem.
 
 ## Cele, poza zakresem, czego nie wolno
 
@@ -22,18 +21,18 @@ Cele:
    w HA jako skaner Bluetooth przypisany do urządzenia Helios.
 2. HA zestawia przez zegar połączenia GATT: połączenie, lista usług, odczyt, zapis,
    powiadomienia i potwierdzenia (notify / indicate), deskryptory, rozłączenie.
-3. Sprawdzian końcowy: integracja `sanitas_bpm` odczytuje pomiar przez zegar, bez zmian
-   w jej kodzie.
+3. Integracja korzystająca z Bluetooth w HA może odczytać charakterystykę
+   przez zegar bez zmian w swoim kodzie.
 4. Proxy da się wyłączyć w opcjach integracji dla każdego zegara osobno.
 
 Poza zakresem (na później, jeśli będzie potrzeba):
 
-- parowanie i szyfrowane połączenia (bonding, PIN) - ciśnieniomierz ich nie wymaga,
+- urządzenia wymagające parowania (bonding, PIN),
 - Bluetooth Classic,
 - rozgłaszanie przez zegar (iBeacon, obecność),
 - lokalizacja pomieszczeń na podstawie RSSI (Bermuda itp. dostanie dane i tak, ale nie
   jest to cel ani sprawdzian),
-- interfejs proxy na samym zegarze poza jedną linią stanu w menu.
+- konfigurowanie poszczególnych urządzeń BLE na zegarze.
 
 Czego nie wolno (to byłaby porażka, nawet gdyby działało):
 
@@ -92,8 +91,7 @@ są bramkowane możliwością `bluetooth` w `helios/connect`. Bajty wszędzie ja
 ### 2.1 Zegar do HA
 
 - `helios/bt/adv` - paczka rozgłoszeń: `{"adv": [[adres, rssi, raw, wiek_ms], ...]}`.
-  Zegar zbiera rozgłoszenia i wysyła paczkę co 1 s (albo wcześniej, gdy paczka ma 50
-  pozycji). W paczce zostaje tylko najnowsze rozgłoszenie danego adresu. `wiek_ms` to czas
+  Zegar wysyła rozgłoszenia co 1 s w paczkach po najwyżej 50 pozycji. W paczce zostaje tylko najnowsze rozgłoszenie danego adresu. `wiek_ms` to czas
   od odbioru do wysłania - HA odejmuje go od własnego zegara monotonicznego. Typu adresu
   (publiczny / losowy) nie przesyłamy: Android 10 nie podaje go aplikacji, a przy łączeniu
   bierze go z własnej pamięci skanowania.
@@ -132,64 +130,41 @@ dłużej niż zegar, żeby błąd przyszedł z zegara, a nie z limitu po stronie
 
 ## 3. Strona zegara
 
-### 3.1 Uprawnienia
+### 3.1 Uprawnienia i zgoda
 
-Manifest: `BLUETOOTH`, `BLUETOOTH_ADMIN`, `ACCESS_FINE_LOCATION`. Na Androidzie 10 skan
-BLE wymaga przyznanej lokalizacji i włączonej usługi lokalizacji; same połączenia GATT
-uprawnienia lokalizacji nie potrzebują. Helios prosi o lokalizację systemowym oknem zgody
-(tak jak o mikrofon), dopiero gdy mikrofon jest już przyznany - Android odrzuca drugą
-prośbę złożoną w trakcie pierwszej. Zapas: `adb shell pm grant pl.mateusz.helios
-android.permission.ACCESS_FINE_LOCATION`. Wyłączony adapter Bluetooth Helios włącza sam.
-
-Możliwość `bluetooth` zegar zgłasza, gdy ma sprzęt BLE - niezależnie od uprawnienia. Bez
-uprawnienia po prostu nie skanuje, a zaczyna od razu po jego przyznaniu.
-
-Do sprawdzenia na zegarze: czy okno zgody na lokalizację się pokazuje, czy usługa
-lokalizacji jest włączona (jeśli nie: `adb shell settings put secure location_mode 3`),
-czy uprawnienie przeżywa aktualizację aplikacji.
+Android 10 wymaga dostępu do lokalizacji dla skanów BLE. Helios prosi o
+`ACCESS_COARSE_LOCATION` i `ACCESS_FINE_LOCATION` dopiero po uzgodnieniu
+proxy z HA. Nie pobiera współrzędnych. Zgoda na mikrofon jest niezależna.
+Po odmowie użytkownik może wrócić do ustawień z pozycji Bluetooth w menu.
+Aplikacja nie włącza samodzielnie radia ani lokalizacji. Sprawdza te
+ustawienia co 15 s również wtedy, gdy nie odbiera pakietów.
 
 ### 3.2 Skanowanie
 
-`BluetoothLeScanner` bez filtrów, `SCAN_MODE_LOW_LATENCY`, surowe bajty z `ScanRecord.getBytes()`
-(Android skanuje aktywnie, odpowiedź na skan jest już doklejona). Skan działa, gdy kanał
-z HA jest aktywny i proxy włączone; zatrzymuje się przy zerwaniu kanału.
-
-Znane ograniczenia Androida, do sprawdzenia w etapie 0:
-
-- skan bez filtrów jest wstrzymywany przy wyłączonym ekranie - trzeba potwierdzić, że
-  wygaszacz i nocny zegar Heliosa liczą się jako ekran włączony,
-- najwyżej 5 uruchomień skanu na 30 s - po zerwaniu kanału wznawiać nie częściej niż co 10 s,
-- skan o dużej aktywności może zakłócać Wi-Fi 2,4 GHz (głos, Sendspin). Jeśli pomiar
-  w etapie 0 pokaże przerwy w dźwięku, tryb schodzi do `SCAN_MODE_BALANCED`.
+Skan działa w usłudze aplikacji w trybie `SCAN_MODE_BALANCED`. Odstęp
+między startami wynosi co najmniej 10 s. Przy zestawianiu połączenia
+GATT aplikacja może wstrzymać skan na maksymalnie 15 s, po co najmniej
+10 s skanowania. Kolejne identyczne rozgłoszenia tego samego urządzenia
+są pomijane przez 3 s. Zamknięcie kanału i wyłączenie proxy zatrzymują skan.
 
 ### 3.3 Połączenia
 
-Najwyżej 3 jednoczesne połączenia (sloty zgłaszane do HA). `connectGatt(autoConnect=false,
-TRANSPORT_LE)`, po połączeniu żądanie MTU 517 i `discoverServices`. Każde połączenie należy
-do generacji subskrypcji, która je zleciła: zerwanie kanału, `replaced` albo `removed`
-zamyka wszystkie połączenia. Limitu bezczynności nie ma: urządzenie, które czeka
-podłączone na naciśnięcie przycisku, jest poprawnym przypadkiem, a osierocenie po stronie
-HA wykrywa sam komponent `bluetooth`.
+Zegar oferuje trzy sloty GATT. Po połączeniu wywołuje `discoverServices`
+bez żądania zwiększenia MTU. Początkowa wartość to 23, a zmianę zgłoszoną
+przez Androida uwzględnia `onMtuChanged`. Utrata kanału kończy wszystkie
+połączenia. Wyniki starej sesji nie trafiają do nowej.
 
-Klasa `BluetoothProxy` obok `HeliosDeviceClient`; `HeliosDeviceClient` tylko rozpoznaje
-komendy `bt.*` i oddaje je proxy, a proxy dostaje od niego funkcję wysyłki. Stan proxy
-widać w diagnostyce (zdarzenie `bluetooth`); linii w menu zegara nie ma.
+## 4. Sprawdzenie
 
-## 4. Kolejność i sprawdzenie
+W wersji 0.24 potwierdzono na Lenovo Smart Clock 2 z Androidem 10 i HA
+2026.12.2 rejestrację zdalnego skanera, przyrost licznika odebranych
+pakietów i powrót skanowania po restarcie HA. W panelu widać stan proxy,
+liczbę pakietów, czas od ostatniego pakietu i zajętość slotów.
+Panel nie pokazuje adresów ani treści rozgłoszeń.
 
-Etapy, każdy kończy się działającą i sprawdzoną całością:
-
-0. **Sonda na zegarze** - punkty "do sprawdzenia"
-   z 3.1 i 3.2 sprawdza pierwsze uruchomienie gotowej wersji.
-1. **Skaner**: rozgłoszenia w HA. Sprawdzenie: zegar na liście skanerów Bluetooth w HA,
-   ciśnieniomierz widoczny z RSSI, głos i muzyka bez przerw przez 10 minut skanowania.
-2. **Połączenia GATT**. Sprawdzenie: `sanitas_bpm` odczytuje pomiar przez zegar; po
-   zerwaniu Wi-Fi zegara w trakcie połączenia ciśnieniomierz daje się połączyć ponownie
-   w ciągu minuty.
-
-Testy automatyczne: po stronie HA kodowanie i dekodowanie komunikatów, klient GATT na
-atrapie kanału, bramkowanie możliwością i opcją; po stronie zegara walidacja komend `bt.*`
-i kolejka operacji (bez sprzętu).
+Testy automatyczne obejmują obsługę GATT i utratę sesji. Zgodność z konkretnym
+urządzeniem należy potwierdzić oddzielnie. Sam przyrost licznika rozgłoszeń
+nie potwierdza odczytu charakterystyki.
 
 ## 5. Model zagrożeń
 
@@ -206,7 +181,7 @@ i kolejka operacji (bez sprzętu).
 - Wejście z zegara (base64, adresy, rozmiary paczek) jest walidowane po stronie HA:
   paczka najwyżej 200 pozycji, rozgłoszenie najwyżej 62 bajty, adres w postaci MAC.
 
-## Decyzje projektanta (do sprawdzenia przez właściciela)
+## Decyzje projektowe
 
 1. Własny protokół na kanale `helios/*`, a nie serwer natywnego API ESPHome w aplikacji.
    Powód: kanał, uwierzytelnienie i cykl życia już istnieją; API ESPHome to protobuf,
@@ -216,6 +191,6 @@ i kolejka operacji (bez sprzętu).
 4. 3 sloty połączeń.
 5. Drzewo usług wraca w odpowiedzi na `bt.connect` - jedna wymiana zamiast dwóch.
 
-## Pozostawione wykonawcy
+## Ograniczenia
 
-Nic - zaimplementowane. Otwarte pozostaje tylko sprawdzenie na sprzęcie (pkt 4).
+Brak obsługi Bluetooth Classic, parowania i rozgłaszania przez zegar.

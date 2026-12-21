@@ -1,14 +1,50 @@
 # Helios - a Home Assistant face for the Lenovo Smart Clock 2
 
-Helios turns a Lenovo Smart Clock 2 into a Home Assistant wall panel: a 4x3
-dashboard configured entirely from Home Assistant, local "Okay Nabu" wake word
-into the HA Assist pipeline, and the clock as a Music Assistant player.
+Helios turns a Lenovo Smart Clock 2 into a 4×3 dashboard you can edit in
+Home Assistant. The clock can play a radio station, show the front door camera,
+forward nearby Bluetooth readings and listen for "Okay Nabu". Voice is optional.
 
-It is a sideloaded Android launcher for one specific piece of hardware. It does
-not need Google's services, does not replace your default launcher unless you
-ask it to, and talks to nothing but your own Home Assistant.
+![A large clock, two 24-hour graphs and an icon-only lamp on a simulated 800×480 clock](docs/images/helios-024.png)
 
-![The dashboard on the clock](docs/images/dashboard.png)
+[Try this layout](ha/helios-clock-024.yaml) with your own five entities. The
+example uses simulated readings. A gap in a graph means HA has no statistics
+for that hour.
+
+Helios is a sideloaded Android launcher. It works without Google services and
+only becomes your default launcher if you choose it. The clock connects to HA,
+configured music and image sources, and the media URLs you ask it to play.
+
+## Upgrading to 0.24
+
+Update [ha-helios](https://github.com/SychPL/ha-helios/releases/tag/v0.24.0)
+in HACS and restart Home Assistant. Install the
+[APK](https://github.com/SychPL/helios/releases/tag/v0.24.0) over the existing
+app to keep pairing and preferences. Update all clocks sharing a dashboard
+before saving a new tile style. Existing layouts keep their current appearance.
+
+- **Clock and readings.** A large clock uses the available width and follows
+  Android's 12/24-hour setting. In the Helios sidebar, select a generic tile
+  and choose an icon alone or a 24-hour sensor graph. The graph needs hourly
+  statistics in HA. The current reading still works without them.
+- **Camera and alerts.** Add an image card for a `camera.*` entity. Tap it to
+  open the HA MJPEG stream for up to a minute and tap again to close it. A
+  snapshot-only camera shows a labelled still image. Use
+  [`helios.show_banner`](https://github.com/SychPL/ha-helios#banner-action)
+  for a short message with an optional image, tone or dock light.
+- **Clock speaker.** Send a media source or a playable HTTP(S) audio URL from
+  Home Assistant using [`media_player.play_media`](https://github.com/SychPL/ha-helios#playing-audio).
+  This works independently of Music Assistant.
+- **Bluetooth proxy.** With Bluetooth set up in HA, the clock can forward
+  nearby BLE advertisements and provide three GATT connection slots.
+  Android 10 needs location permission and the location switch for scanning.
+  Helios does not read GPS coordinates. The clock menu shows what needs
+  attention. To opt out, turn off **Bluetooth proxy** in that clock's Helios
+  options in HA. [Protocol and limitations](docs/SPEC-0.23-bluetooth-proxy.md).
+- **Voice controls.** Denying microphone access turns off Helios voice
+  features without a persistent prompt. Turn them back on from the clock
+  menu. The hardware mute switch applies to the whole device. Helios does
+  not control the factory Google Assistant or guarantee simultaneous wake
+  word detection.
 
 ## Languages
 
@@ -63,7 +99,7 @@ The application keeps its own update source and package identity.
   light sensor, and a tile that wants attention keeps the panel awake. The
   background can be a slideshow from your own photo storage. See
   [docs/SPEC-0.14-wygaszacz-zdjecia.md](docs/SPEC-0.14-wygaszacz-zdjecia.md).
-- **Voice.** Always-on local wake word detection ("Okay Nabu", microWakeWord
+- **Voice.** Optional local wake word detection ("Okay Nabu", microWakeWord
   ARMv7 engine with a pinned model). Nothing is recorded or sent before the
   wake word fires; then the microphone streams to the HA Assist pipeline over
   the same WebSocket. The clock's hardware microphone switch is the mute
@@ -141,7 +177,7 @@ licenses and SHA-256 provenance under `app/src/main/assets/` and
 ## Version compatibility
 
 Starting with 0.21, the app and `ha-helios` use the same major and minor number
-for a feature release: Helios 0.21.x pairs with `ha-helios` 0.21.x. Patch
+for a feature release. Helios 0.24.x pairs with `ha-helios` 0.24.x. Patch
 numbers can advance independently. The editor shows each paired clock's app
 version and the minimum app version required by the dashboard. It refuses to
 save if any clock using that dashboard is older or its version is unknown.
@@ -151,9 +187,11 @@ The device WebSocket protocol has its own version number.
 
 ## Status and scope
 
-This is a personal project that happens to be useful. It is verified on exactly
-one clock, one Home Assistant (2026.8.3) and one Music Assistant (2.10.3). The
-device protocol between the app and the integration is versioned separately.
+The 0.24 release was tested on a Lenovo Smart Clock 2 running Android 10
+with Home Assistant 2026.12.2, including BLE advertisements and media-source
+playback. The 800×480 Android emulator tests used simulated sensor history,
+camera streams and Music Assistant responses. Camera and audio format support
+depends on the source and the codecs on the device.
 
 Documentation is mostly in Polish: the specifications under `docs/` (`SPEC-*`)
 are the authoritative description of every feature, and `docs/INSTALL.md` plus
@@ -161,6 +199,9 @@ this README are the English entry points. Issues and pull requests in English
 are welcome.
 
 ## Contributors
+
+[@mkaatman](https://github.com/mkaatman) added Android 12/24-hour clock
+support in [#9](https://github.com/SychPL/helios/pull/9).
 
 [Mark Graham](https://github.com/markgraham924) created the English interface
 translations and the original Spotify, Assist and Predbat cards in his fork.

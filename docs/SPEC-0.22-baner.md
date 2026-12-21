@@ -1,6 +1,8 @@
 # SPEC 0.22 - baner z Home Assistant i kafelek obrazu (`image`)
 
-Status: projekt do akceptacji (2026-11-09). Wersje docelowe: Helios 0.22.0, ha-helios 0.22.0.
+Funkcja z wersji roboczej 0.22 weszła do wydania 0.24 obu projektów.
+Ten dokument opisuje pierwotny zakres. Od 0.24 dotknięcie kafelka `camera.*`
+otwiera również [podgląd MJPEG](ha-dashboard.md).
 
 ## Po co
 

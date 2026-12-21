@@ -1,4 +1,46 @@
-# Ekran Heliosa konfigurowany w Home Assistant (0.5)
+# Ekran Heliosa konfigurowany w Home Assistant
+
+## Duży zegar, ikona i wykres dobowy (Helios 0.24)
+
+[Gotowy układ](../ha/helios-clock-024.yaml) zawiera zegar 3×2, lampę i cztery
+czujniki. Podmień identyfikatory encji, a w istniejącym pulpicie wklej tylko
+sekcję `helios`. Zegar dobiera rozmiar cyfr do kafelka i stosuje systemowy
+format 12- lub 24-godzinny niezależnie od języka aplikacji.
+
+![Układ na emulatorze z przykładowymi danymi](images/helios-024.png)
+
+W schemacie 6 kafelek `tile` ma opcjonalne pole `display`. Pomiń je, aby
+zachować dotychczasowy wygląd. Przed użyciem nowych trybów zaktualizuj
+wszystkie zegary wyświetlające ten sam pulpit.
+
+```yaml
+- id: lampa
+  type: tile
+  entity: light.lamp
+  column: 4
+  row: 2
+  width: 1
+  height: 1
+  display: icon
+  tap_action: { action: toggle }
+
+- id: temperatura
+  type: tile
+  entity: sensor.temp
+  column: 2
+  row: 3
+  width: 2
+  height: 1
+  display: trend
+```
+
+- `icon` wyświetla samą ikonę. Działa ta sama intencja i potwierdzenie co na
+  zwykłym kafelku. W przykładzie dotknięcie przełącza lampę. Bez `tap_action`
+  lampa otwiera okno szczegółów.
+- `trend` wymaga liczbowej encji `sensor.*` bez pola `attribute`. Pokazuje
+  bieżący odczyt i statystyki za 24 zakończone godziny z rejestratora HA.
+  Luki w historii pozostają puste. Jeżeli HA nie udostępnia statystyk,
+  zegar nadal wyświetla aktualną wartość.
 
 ## Karta Odczyty - kilka encji w jednym kafelku (Helios 0.19)
 
@@ -65,7 +107,7 @@ helios:
 
 Przykład całego dokumentu: [ha/helios-clock-v6.yaml](../ha/helios-clock-v6.yaml). Wymaga Heliosa 0.12; starszy zegar odrzuca dokument i zachowuje poprzedni układ. Skąd się wziął ten schemat i co świadomie zostało poza nim, opisuje [SPEC 0.15](SPEC-0.15-dashboard-cards.md).
 
-- Korzeń to `version: 6` i `pages` (1-8 stron `{ id, title?, items }`), bez `grid` (siatka jest zawsze 4×3) i bez `items` w korzeniu. Każda strona ma własne 12 pól, własne nakładanie i własny jeden `music`; `id` elementów są unikalne w całym dokumencie. Zegar pokazuje na razie stronę 1, ale czyta i subskrybuje wszystkie strony. Dokument 2-5 to jedna niejawna strona `main`.
+- Korzeń to `version: 6` i `pages` (1-8 stron `{ id, title?, items }`), bez `grid` (siatka jest zawsze 4×3) i bez `items` w korzeniu. Każda strona ma własne 12 pól, własne nakładanie i własny jeden `music`; `id` elementów są unikalne w całym dokumencie. Zegar subskrybuje encje wszystkich stron. Dokument 2-5 to jedna niejawna strona `main`.
 - `tile` - jeden kafelek dla encji dowolnej domeny: `entity`, opcjonalnie `title` (domyślnie `friendly_name` encji), `icon`, `attribute` (pokazuje atrybut zamiast stanu), `tap_action.action`, `confirmation`, `visible_when`. Stan w słowach po polsku (światła, rolety, zamki, czujniki binarne wg `device_class`), liczby z jednostką (`21,4 °C`).
 - `tap_action.action` to **intencja**, nie nazwa usługi. Dozwolone zależą od domeny encji, a domyślna działa bez `tap_action`:
 
@@ -231,7 +273,12 @@ potem godzina). Szczegóły: [SPEC-0.22-baner.md](SPEC-0.22-baner.md).
 
 - `image.*`: nowe zdjęcie przy każdej zmianie stanu encji (nowe ujęcie); zmiana samego
   atrybutu `access_token` niczego nie pobiera.
-- `camera.*`: klatka co `refresh` sekund, tylko gdy panel jest widoczny.
+- `camera.*` odświeża klatkę co `refresh` sekund, gdy panel jest widoczny.
+  Od 0.24 dotknięcie otwiera pełnoekranowy podgląd MJPEG przez HA (do
+  5 klatek/s, maksymalnie 2 MiB na klatkę). Dotknij ekranu, aby zamknąć.
+  Podgląd zamyka się też po minucie, po opuszczeniu aplikacji i po utracie
+  połączenia z HA. Gdy dostępne jest tylko zdjęcie, pojawia się „Ostatni kadr”.
+  Encja `image.*` pozostaje statycznym zdjęciem.
 - Encja nieznana albo nieudane pobranie: ostatnie dobre zdjęcie zostaje, a pod nim
   `Brak danych`.
 
