@@ -124,6 +124,7 @@ public final class HeliosService extends Service {
     @Override public void onDestroy(){stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
     /** Last scanner status for the menu and the HA diagnostic sensor. */
     String bluetoothState(){return bluetooth==null?"waiting":bluetooth.state();}
+    long bluetoothPacketAgeMs(){return bluetooth==null?-1:bluetooth.packetAgeMs();}
     private Runnable bluetoothListener;
     void setBluetoothListener(Runnable listener){bluetoothListener=listener;}
     private BluetoothProxy bluetooth(){
