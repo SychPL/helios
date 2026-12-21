@@ -537,5 +537,9 @@
   "Brak połączenia z Music Assistant. Zegar spróbuje ponownie.": "Music Assistant is offline. The clock will retry.",
   "Brak statystyk 24 h": "No 24 h statistics",
   "Nieznany sposób wyświetlania kafelka": "Unknown tile display mode",
-  "Wykres wymaga stanu encji sensor bez atrybutu": "A trend requires a sensor state without an attribute"
+  "Wykres wymaga stanu encji sensor bez atrybutu": "A trend requires a sensor state without an attribute",
+  "Podgląd na żywo": "Live preview",
+  "Łączenie…": "Connecting…",
+  "Kamera niedostępna": "Camera unavailable",
+  "Ostatni kadr": "Last frame"
 }

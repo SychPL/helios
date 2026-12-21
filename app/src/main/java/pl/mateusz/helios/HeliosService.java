@@ -122,7 +122,7 @@ public final class HeliosService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId){return START_STICKY;}
     @Override public IBinder onBind(Intent intent){return binder;}
     @Override public void onDestroy(){stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
-    /** SPEC 0.23 pkt 3.1: true when the clock could scan for Home Assistant but lacks the location permission Android ties scanning to. */
+    /** Last scanner status for the menu and the HA diagnostic sensor. */
     String bluetoothState(){return bluetooth==null?"waiting":bluetooth.state();}
     private Runnable bluetoothListener;
     void setBluetoothListener(Runnable listener){bluetoothListener=listener;}

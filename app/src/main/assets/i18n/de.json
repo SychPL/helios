@@ -537,5 +537,9 @@
   "Brak połączenia z Music Assistant. Zegar spróbuje ponownie.": "Music Assistant nicht erreichbar. Die Uhr versucht es erneut.",
   "Brak statystyk 24 h": "Keine 24-h-Statistik",
   "Nieznany sposób wyświetlania kafelka": "Unbekannter Kachelmodus",
-  "Wykres wymaga stanu encji sensor bez atrybutu": "Das Diagramm benötigt einen Sensorzustand ohne Attribut"
+  "Wykres wymaga stanu encji sensor bez atrybutu": "Das Diagramm benötigt einen Sensorzustand ohne Attribut",
+  "Podgląd na żywo": "Live-Vorschau",
+  "Łączenie…": "Verbinden…",
+  "Kamera niedostępna": "Kamera nicht erreichbar",
+  "Ostatni kadr": "Letztes Bild"
 }

@@ -23,6 +23,8 @@ public class ImageCardTest {
         DashboardSpec.Item image=parse(card("image.camera_front_person")).allItems().get(0);
         assertEquals("image.camera_front_person",image.entity);assertEquals(0,image.refresh);
         assertTrue(parse(card("image.camera_front_person")).entities().contains("image.camera_front_person"));
+        assertFalse(image.interactive());
+        assertTrue(parse(card("camera.camera_front")).allItems().get(0).interactive());
         assertEquals(10,parse(card("camera.camera_front")).allItems().get(0).refresh);
         assertEquals(30,parse(card("camera.camera_front").put("refresh",30)).allItems().get(0).refresh);
         rejects(card("sensor.camera_front"),"Element kurier wymaga encji z domeny image albo camera");

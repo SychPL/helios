@@ -81,7 +81,8 @@ final class DashboardSpec {
         }
         /** The whole tile swaps to tomorrow when the mode entity is live and equals the configured state (SPEC 0.9 pkt 7.2). */
         boolean forecast(){return forecastEntity!=null;}
-        boolean interactive(){return action!=null;}
+        boolean camera(){return "image".equals(type)&&entity!=null&&entity.startsWith("camera.");}
+        boolean interactive(){return action!=null||camera();}
         boolean conditional(){return visibleEntity!=null;}
         /** Visibility is decided only from a live state; unknown, unavailable and missing never satisfy the condition. */
         boolean visible(EntityStates.Entity state){

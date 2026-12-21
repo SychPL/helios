@@ -97,7 +97,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
                 applyScreensaverConfig(appearance.screensaver);
                 dashboard.setBackdrop(background,appearance.image?appearance.dim:0);dashboard.applyTheme();});
             service.setOnDeviceChanged(id->{if(pairing&&id!=null){pairing=false;dashboard.setMessage(I18n.t("Sparowano z HA"));main.postDelayed(()->{if(!isDestroyed())dashboard.setMessage("");},4000);}});
-            service.setOnConnectionChanged(()->{config=service.connection();detachHa();if(resumed)attachHa();}); // diagnostics_url and the HA client follow every persisted change
+            service.setOnConnectionChanged(()->{if(cameraPreview!=null)closePanel();config=service.connection();detachHa();if(resumed)attachHa();}); // diagnostics_url and the HA client follow every persisted change
             service.setOnAuthInvalid(()->dashboard.setMessage(I18n.t("HA odrzucił token - sparuj ponownie")));
             service.setOnChannelIssue(text->dashboard.setMessage(text));
             service.setOnStatus(text->dashboard.setMessage(text));
@@ -139,6 +139,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private MusicLibraryDialog library;
     private TextView panelTitle;
     private DashboardSpec.Item panelItem;
+    private CameraPreview cameraPreview;
     private Runnable panelRefresh; // re-renders the open cover panel from the latest states (both rows, button availability)
     private AssistClient voice;
     private volatile boolean resumed; // read on the channel thread by the banner sink
@@ -220,6 +221,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(busy)return I18n.t("rozmowa");
         if(pairing)return I18n.t("parowanie");
         if(musicActive)return I18n.t("muzyka");
+        if(cameraPreview!=null)return I18n.t("Podgląd na żywo");
         if(panel!=null)return I18n.t("panel rolet");
         if(onboardingDialog!=null)return "onboarding";
         if(navigation.isShowing())return "menu";
@@ -316,7 +318,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
      * an attribute (HA turns its access_token every 5 minutes); a camera every `refresh` seconds while the panel is up.
      */
     private void refreshPictures(){
-        if(spec==null||!resumed||config==null||dashboard.nightVisible())return;
+        if(spec==null||!resumed||config==null||dashboard.nightVisible()||cameraPreview!=null)return;
         long now=android.os.SystemClock.elapsedRealtime();
         for(DashboardSpec.Item i:spec.allItems()){
             if(!"image".equals(i.type)||pictureFetching.contains(i.id)||!dashboard.showing(i))continue;
@@ -432,14 +434,14 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(overlay.isOpen()){overlay.closePanel();return;}
         super.onBackPressed();
     }
-    @Override public void onResume(){super.onResume();resumed=true;if(service!=null)service.checkBluetooth();
+    @Override public void onResume(){super.onResume();resumed=true;
         // the reading from before we went away says nothing about the room we came back to
         screensaver.forget();
         if(sensors!=null&&lightSensor!=null)sensors.registerListener(light,lightSensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
         if(service!=null)service.checkBluetooth();
         tick.run();refreshBanner();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();askBluetoothPermission();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
     @Override public void onPause(){resumed=false;updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
-        if(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type)))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
+        if(cameraPreview!=null||(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type))))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null)sensors.unregisterListener(light);
         // the night clock goes away with its dimming: hiding the layer alone would leave the panel at 0.01
         screensaver.forget();dashboard.night(false);restoreBrightness();
@@ -618,6 +620,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         String issue=connectionIssue!=null?connectionIssue:configIssue;
         dashboard.setIssue(issue);navigation.status(issue==null?I18n.t("HA: połączono, dane aktualne"):issue);
         dashboard.render(states,visibility,live);
+        if(cameraPreview!=null&&!dashboard.showing(panelItem))closePanel();
         refreshPictures();
         observeAlertOffs();
         updateBlink();
@@ -643,6 +646,14 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         for(DashboardSpec.Item item:spec.allItems())if(item.conditional())visibility.put(item.id,item.visible(states.get(item.visibleEntity)));
     }
     private void tap(DashboardSpec.Item item){
+        if(item.camera()){
+            if(!live||config==null||!resumed){toast(I18n.t("Brak połączenia z Home Assistant"));return;}
+            closePanel();dashboard.musicOverlay().closePanel();
+            CameraPreview preview=new CameraPreview(this,tilePictures,item.entity,dashboardLabel(item),this::closePanel);
+            cameraPreview=preview;panel=preview.dialog;panelItem=item;
+            panel.setOnCancelListener(d->{if(cameraPreview==preview)closePanel();});
+            preview.show(config);return;
+        }
         ActionPolicy.Panel panel=ActionPolicy.panel(item.action);
         if(panel==ActionPolicy.Panel.SPOTIFY){
             android.content.Intent launch=getPackageManager().getLaunchIntentForPackage("com.spotify.music");
@@ -857,7 +868,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         dialog.show();
     }
     private static FrameLayout.LayoutParams box(OverlayGeometry.Box b,float s){FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(Math.round(b.w*s),Math.round(b.h*s));p.leftMargin=Math.round(b.x*s);p.topMargin=Math.round(b.y*s);return p;}
-    private void closePanel(){if(panel!=null){Dialog d=panel;panel=null;d.setOnCancelListener(null);d.dismiss();}panelTitle=null;panelItem=null;panelRefresh=null;}
+    private void closePanel(){if(cameraPreview!=null){cameraPreview.stop();cameraPreview=null;}if(panel!=null){Dialog d=panel;panel=null;d.setOnCancelListener(null);d.dismiss();}panelTitle=null;panelItem=null;panelRefresh=null;}
 
     // --- voice ---
     private void startVoice(){
