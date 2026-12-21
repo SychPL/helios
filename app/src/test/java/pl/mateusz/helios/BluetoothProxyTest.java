@@ -12,6 +12,18 @@ public class BluetoothProxyTest {
     private static String check(String command,String args) throws Exception {return BluetoothProxy.validate(command,new JSONObject(args));}
     private static String b64(int length){return Base64.getEncoder().encodeToString(new byte[length]);}
 
+    @Test public void scanIsRenewedBeforeAndroidTenStopsDeliveringResults(){
+        long start=123_456_789L;
+        long session=25*60_000L;
+        assertFalse(BluetoothProxy.renewalDue(start,start));
+        assertFalse(BluetoothProxy.renewalDue(start,start+session-1));
+        assertTrue(BluetoothProxy.renewalDue(start,start+session));
+        assertTrue(BluetoothProxy.renewalDue(start,start+30*60_000L));
+        long resumed=start+session+15_000;
+        assertFalse(BluetoothProxy.renewalDue(resumed,resumed+10_000));
+        assertTrue(BluetoothProxy.renewalDue(resumed,resumed+session));
+    }
+
     @Test public void connectNeedsAnUppercaseAddressAndABoundedTimeout() throws Exception {
         assertNull(check("bt.connect","{\"address\":\"02:00:00:AB:CD:EF\",\"timeout_ms\":10000}"));
         assertEquals("invalid_args",check("bt.connect","{\"address\":\"02:00:00:ab:cd:ef\",\"timeout_ms\":10000}"));

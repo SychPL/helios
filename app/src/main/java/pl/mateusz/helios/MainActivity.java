@@ -31,10 +31,20 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity implements AssistClient.Listener {
     static{System.setProperty("http.keepAlive","false");} // before the first HTTP request in the process: OkHttp reads it once when its pool is created
     private final Handler main=new Handler(Looper.getMainLooper());
-    /** A touch lifts the screen brightness by 20 points for 15 s (dark room: the panel is hard to read at the night level); dialogs inherit the boost from the tap that opened them. */
-    private final Runnable unboost=()->{WindowManager.LayoutParams p=getWindow().getAttributes();p.screenBrightness=WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;getWindow().setAttributes(p);};
+    private final ScreenBrightness brightness=new ScreenBrightness();
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event){
         int action=event.getActionMasked();
+        if(action==android.view.MotionEvent.ACTION_DOWN)swallowGesture=false;
+        if(childLock!=null&&childLock.active()){
+            if(action==android.view.MotionEvent.ACTION_DOWN){
+                swallowGesture=true;
+                if(dashboard.nightVisible()){wakePanel();return true;}
+                screensaver.interaction();boostBrightness();
+            }
+            childLock.touch(event);
+            if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)swallowGesture=false;
+            return true;
+        }
         if(action==android.view.MotionEvent.ACTION_DOWN&&dashboard!=null)dashboard.touched(); // before the night clock swallows the gesture
         // The touch that ends the night clock only wakes the panel (SPEC 0.13 pkt 5): the whole gesture is
         // swallowed, not just its first event, or the finger would still land on whatever tile is underneath.
@@ -47,11 +57,35 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         return super.dispatchTouchEvent(event);
     }
     private boolean swallowGesture;
+    private void readSystemBrightness(){
+        // Snapshot Android's level before overriding a window. Never feed an override back into the next level.
+        try{brightness.baseline(android.provider.Settings.System.getInt(getContentResolver(),
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,102));}
+        catch(SecurityException ignored){/* Keep the last reading. */}
+    }
     private void boostBrightness(){
-        float base;
-        try{base=android.provider.Settings.System.getInt(getContentResolver(),android.provider.Settings.System.SCREEN_BRIGHTNESS)/255f;}catch(Exception e){base=.5f;}
-        WindowManager.LayoutParams p=getWindow().getAttributes();p.screenBrightness=Math.min(1f,base+.2f);getWindow().setAttributes(p);
-        main.removeCallbacks(unboost);main.postDelayed(unboost,15_000);
+        readSystemBrightness();
+        brightness.touch(SystemClock.elapsedRealtime());
+        updateBrightness();
+    }
+    private static void setBrightness(android.view.Window window,float value){
+        if(window==null)return;
+        WindowManager.LayoutParams params=window.getAttributes();
+        if(params.screenBrightness==value)return;
+        params.screenBrightness=value;
+        window.setAttributes(params);
+    }
+    /** The panel timer must never dim a dialog that is still being used, or brighten the night clock. */
+    private void updateBrightness(){
+        if(navigation==null||isDestroyed())return;
+        boolean controls=navigation.isShowing()||panel!=null||onboardingDialog!=null
+                ||(library!=null&&library.isShowing())||dashboard.musicOverlay().isOpen();
+        boolean dim=screensaver.manual()||screensaver.mode()==ScreensaverPolicy.Mode.DARK;
+        float value=resumed?brightness.resolve(SystemClock.elapsedRealtime(),controls,dashboard.nightVisible(),dim):ScreenBrightness.SYSTEM;
+        setBrightness(getWindow(),value);
+        setBrightness(navigation.window(),value);
+        if(panel!=null)setBrightness(panel.getWindow(),value);
+        if(onboardingDialog!=null)setBrightness(onboardingDialog.getWindow(),value);
     }
     private final ExecutorService network=Executors.newSingleThreadExecutor();
     // Two downloads plus the newest waiting banner. Superseded jobs must not exhaust the clock's memory.
@@ -63,6 +97,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private WakeWordListener wakeListener;
     private DashboardView dashboard;
     private NavigationMenu navigation;
+    private ChildLockView childLock;
     private JSONObject config;
     private HeliosService service;
     private HaDashboardClient attachedTo;
@@ -95,7 +130,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             askBluetoothPermission();
             service.setAppearanceListener((appearance,background)->{
                 applyScreensaverConfig(appearance.screensaver);
-                dashboard.setBackdrop(background,appearance.image?appearance.dim:0);dashboard.applyTheme();});
+                dashboard.setBackdrop(background,appearance.image?appearance.dim:0);dashboard.applyTheme();childLock.applyTheme();navigation.refresh();});
             service.setOnDeviceChanged(id->{if(pairing&&id!=null){pairing=false;dashboard.setMessage(I18n.t("Sparowano z HA"));main.postDelayed(()->{if(!isDestroyed())dashboard.setMessage("");},4000);}});
             service.setOnConnectionChanged(()->{if(cameraPreview!=null)closePanel();config=service.connection();detachHa();if(resumed)attachHa();}); // diagnostics_url and the HA client follow every persisted change
             service.setOnAuthInvalid(()->dashboard.setMessage(I18n.t("HA odrzucił token - sparuj ponownie")));
@@ -193,6 +228,8 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             :TimeText.twelveHour(local.get(Calendar.HOUR_OF_DAY),local.get(Calendar.MINUTE),false,language); // the face fits the digits; no AM/PM, like Android's own clock
         dashboard.clock(time,weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
         applyScreensaver();
+        updateBrightness();
+        navigation.refresh();
         refreshTrends();
         refreshPictures(); // cameras are due by time, not by state
         if(resumed)main.postDelayed(this,1000);
@@ -220,7 +257,8 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private String panelWanted(){
         if(busy)return I18n.t("rozmowa");
         if(pairing)return I18n.t("parowanie");
-        if(musicActive)return I18n.t("muzyka");
+        if(childLock.holding())return "unlock";
+        if(musicActive&&!screensaver.manual())return I18n.t("muzyka");
         if(cameraPreview!=null)return I18n.t("Podgląd na żywo");
         if(panel!=null)return I18n.t("panel rolet");
         if(onboardingDialog!=null)return "onboarding";
@@ -249,26 +287,20 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         lastWait=wait;
         if(night==dashboard.nightVisible())return;
         dashboard.night(night);
+        if(childLock.active())childLock.setVisibility(night?View.INVISIBLE:View.VISIBLE);
         refreshBanner(); // a banner that waited behind the night clock comes up with the panel (pkt 3.4)
-        // One arbiter of brightness, or the touch boost fights the night clock. Dimming to nothing is right in a
-        // dark bedroom and wrong in daylight, where it would hide the slideshow instead of showing it.
-        if(night&&screensaver.mode()==ScreensaverPolicy.Mode.DARK){main.removeCallbacks(unboost);dim();}
-        else restoreBrightness();
+        if(night)brightness.reset();
+        updateBrightness();
         onEvent(night?"screensaver_on":"screensaver_off",I18n.t("tryb=")+screensaver.mode()+" lux="+(screensaver.luxKnown()?screensaver.lux():-1));
-    }
-    private void dim(){
-        WindowManager.LayoutParams p=getWindow().getAttributes();p.screenBrightness=.01f;getWindow().setAttributes(p);
-    }
-    private void restoreBrightness(){
-        WindowManager.LayoutParams p=getWindow().getAttributes();
-        p.screenBrightness=WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;getWindow().setAttributes(p);
     }
     /** Leaves the night clock now: a touch, the wake word, anything that owes the user a visible panel. */
     private void wakePanel(){screensaver.interaction();applyScreensaver();boostBrightness();}
     /** A panel or menu just took the focus: the banner goes back above it (SPEC 0.22 pkt 3.1); the banner itself never takes focus. */
     @Override public void onWindowFocusChanged(boolean hasFocus){
         super.onWindowFocusChanged(hasFocus);
+        if(!hasFocus&&childLock!=null)childLock.cancel();
         if(!hasFocus&&bannerWindow!=null)bannerWindow.raise();
+        updateBrightness();
     }
 
     // --- banner from HA (SPEC 0.22) ---
@@ -364,12 +396,17 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         boolean alerts=resumed&&spec!=null&&AlertsModel.blink(spec.allItems(),states,live,silencedBlinks);
         service.alertBlink(alerts||banners.blink(android.os.SystemClock.elapsedRealtime()));
     }
-    /** Home Assistant is the source of truth for the night clock (SPEC 0.14); the menu only shows the reading. */
+    private int haEnter=ScreensaverPolicy.DEFAULT_ENTER,haExit=ScreensaverPolicy.DEFAULT_EXIT;
+    /** A local override belongs to this display. Clearing it restores the latest pair of thresholds sent by HA. */
+    private void applyThreshold(){
+        int local=getSharedPreferences("helios",MODE_PRIVATE).getInt("menu_dark_enter",-1);
+        if(local<0||!screensaver.thresholds(local,local+5))screensaver.thresholds(haEnter,haExit);
+    }
     private void applyScreensaverConfig(Appearance.Screensaver config){
         if(config==null)return;
         screensaver.mode(config.mode);
         screensaver.idleMs(config.idleMs);
-        screensaver.thresholds(config.darkEnter,config.darkExit);
+        haEnter=config.darkEnter;haExit=config.darkExit;applyThreshold();
         photosWanted=config.photos;photoSeconds=config.photoSeconds;photoDim=config.photoDim;
         notificationsBlock=config.notificationsBlock;
         applyScreensaver();
@@ -378,43 +415,64 @@ public final class MainActivity extends Activity implements AssistClient.Listene
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON|WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         dashboard=new DashboardView(this);setContentView(dashboard);
+        childLock=new ChildLockView(this);
+        addContentView(childLock,new FrameLayout.LayoutParams(-1,-1));
         bannerWindow=new BannerWindow(this,id->{banners.dismiss(id);onEvent("banner_closed","tap");refreshBanner();});
         current=new java.lang.ref.WeakReference<>(this);
         sensors=(android.hardware.SensorManager)getSystemService(Context.SENSOR_SERVICE);
         lightSensor=sensors==null?null:sensors.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT);
         // a clock without a working light sensor simply never dims: the panel behaves exactly as before
-        screensaver.thresholds(getSharedPreferences("helios",MODE_PRIVATE).getInt("dark_enter",ScreensaverPolicy.DEFAULT_ENTER),
-                getSharedPreferences("helios",MODE_PRIVATE).getInt("dark_exit",ScreensaverPolicy.DEFAULT_EXIT));
+        haEnter=getSharedPreferences("helios",MODE_PRIVATE).getInt("dark_enter",ScreensaverPolicy.DEFAULT_ENTER);
+        haExit=getSharedPreferences("helios",MODE_PRIVATE).getInt("dark_exit",ScreensaverPolicy.DEFAULT_EXIT);
+        applyThreshold();
         // a killed process can leave an update file behind; the one still being handed over stays
         ApkProvider.sweep(this,ToolsBridge.pendingOpId(this));
         // and an operation we never saw the answer to is picked up again, without waiting for the menu
         if(ToolsBridge.pendingOpId(this)!=null)main.postDelayed(toolsPoll,3000);
-        navigation=new NavigationMenu(this,()->config,()->service!=null&&service.updater().busy(),new NavigationMenu.Actions(){
+        android.content.SharedPreferences prefs=getSharedPreferences("helios",MODE_PRIVATE);
+        brightness.setPanel(prefs.getInt(ScreenBrightness.PANEL_KEY,0));
+        brightness.setMinimum(prefs.getInt(ScreenBrightness.TOUCH_KEY,ScreenBrightness.DEFAULT_TOUCH));
+        navigation=new NavigationMenu(this,()->config,()->service,network,new NavigationMenu.Actions(){
+            public ScreenBrightness brightness(){return brightness;}
+            public void brightnessChanged(){updateBrightness();}
             public void talk(){manualTalk();}
-            public boolean voiceEnabled(){return MainActivity.this.voiceEnabled();}
-            public void toggleVoice(){setVoiceEnabled(!voiceEnabled());}
+            public boolean busy(){return busy;}
+            public boolean recording(){return recording;}
+            public boolean microphone(){return voiceEnabled()&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
+            public void microphone(boolean enabled){setVoiceEnabled(enabled);}
+            public boolean quickTap(){return getSharedPreferences("helios",MODE_PRIVATE).getBoolean("menu_tap",false);}
+            public void quickTap(boolean enabled){
+                getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("menu_tap",enabled).apply();
+                bindMenu();
+            }
             public String bluetoothLabel(){return MainActivity.this.bluetoothLabel();}
             public void bluetoothSettings(){MainActivity.this.bluetoothSettings();}
             public void cancel(){if(voice!=null)voice.cancel();}
             public void pair(){onboarding(false);}
-            public void device(){deviceDialog();}
             public void update(){if(service!=null)service.update();}
             public void tools(){toolsDialog();}
-            public String screensaverLabel(){
-                return I18n.t("Wygaszacz: ciemno ≤ ")+screensaver.darkEnter()+I18n.t(" lx (teraz ")+(screensaver.luxKnown()?screensaver.lux()+" lx":I18n.t("brak odczytu"))+")";
+            public void night(){
+                screensaver.nightNow();
+                String reason=panelWanted();
+                applyScreensaver();
+                if(reason!=null)toast(I18n.t("Ekran pozostaje aktywny · ")+reason);
             }
-            public void screensaverStep(){
-                int[] steps={1,2,3,5,8,12,20};int next=steps[0];
-                for(int i=0;i<steps.length;i++)if(steps[i]==screensaver.darkEnter()){next=steps[(i+1)%steps.length];break;}
-                if(screensaver.thresholds(next,next+5))
-                    getSharedPreferences("helios",MODE_PRIVATE).edit().putInt("dark_enter",next).putInt("dark_exit",next+5).apply();
+            public void lock(){lockDashboard();}
+            public ScreensaverPolicy saver(){return screensaver;}
+            public boolean customThreshold(){return getSharedPreferences("helios",MODE_PRIVATE).contains("menu_dark_enter");}
+            public void threshold(int value){
+                android.content.SharedPreferences.Editor prefs=getSharedPreferences("helios",MODE_PRIVATE).edit();
+                if(value<0)prefs.remove("menu_dark_enter");
+                else prefs.putInt("menu_dark_enter",value);
+                prefs.apply();
+                applyThreshold();
                 applyScreensaver();
             }
         });
-        dashboard.onBrandHold(()->navigation.show());
+        bindMenu();
         String saved=getSharedPreferences("helios",MODE_PRIVATE).getString("connection",null);
         if(saved!=null)try{config=new JSONObject(saved);}catch(Exception ignored){}
         MdiIcons.install(this); // before the cache parse: a version-6 layout names its icons by mdi: catalogue
@@ -424,11 +482,49 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         dashboard.setSpec(spec,this::tap);renderDashboard();
         Intent intent=new Intent(this,HeliosService.class);
         startForegroundService(intent);bindService(intent,serviceConnection,Context.BIND_AUTO_CREATE);
-        if(config==null||config.optBoolean("auth_invalid",false))onboarding(false);
+        if(getSharedPreferences("helios",MODE_PRIVATE).getBoolean("child_lock",false))showChildLock(true);
+        else if(config==null||config.optBoolean("auth_invalid",false))onboarding(false);
         else if(config.optInt("protocol",1)<2)onboarding(true); // paired before 0.10 with a human account's token: works, but asks for the new pairing at every start
+        else if(state!=null)navigation.restore(state.getString("menu_page"));
+    }
+    private void lockDashboard(){
+        getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("child_lock",true).apply();
+        dashboard.musicOverlay().closePanel();
+        closePanel();
+        suspendVoice();
+        dashboard.setMessage("");
+        screensaver.interaction();
+        showChildLock(true);
+    }
+    private void showChildLock(boolean on){
+        dashboard.childMode(on);
+        childLock.setLock(on?this::unlockDashboard:null);
+        bannerWindow.childMode(on);
+    }
+    private void unlockDashboard(){
+        getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("child_lock",false).apply();
+        showChildLock(false);
+        wakePanel();
+        if(config==null||config.optBoolean("auth_invalid",false))onboarding(false);
+        else if(config.optInt("protocol",1)<2)onboarding(true);
+        else{startWake();askBluetoothPermission();}
+    }
+    private void suspendVoice(){
+        stopWake();pendingVoice=false;
+        if(voice!=null&&busy)voice.cancel();
+        if(service!=null)service.setVoiceState("idle");
+    }
+    private void bindMenu(){
+        boolean tap=getSharedPreferences("helios",MODE_PRIVATE).getBoolean("menu_tap",false);
+        dashboard.onBrandMenu(tap,()->{if(!childLock.active())navigation.show();});
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(state);
+        if(navigation!=null&&navigation.isShowing())state.putString("menu_page",navigation.page());
     }
     /** Back on the music full screen returns to the panel (SPEC 0.11 pkt 3.2); elsewhere the launcher behaviour stays. */
     @Override public void onBackPressed(){
+        if(childLock.active())return;
         MusicOverlay overlay=dashboard.musicOverlay();
         if(overlay.closeFullscreen())return;
         if(overlay.isOpen()){overlay.closePanel();return;}
@@ -436,19 +532,20 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     }
     @Override public void onResume(){super.onResume();resumed=true;
         // the reading from before we went away says nothing about the room we came back to
-        screensaver.forget();
+        readSystemBrightness();screensaver.forget();
         if(sensors!=null&&lightSensor!=null)sensors.registerListener(light,lightSensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
         if(service!=null)service.checkBluetooth();
         tick.run();refreshBanner();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();askBluetoothPermission();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
-    @Override public void onPause(){resumed=false;updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
+    @Override public void onPause(){resumed=false;childLock.cancel();updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
         if(cameraPreview!=null||(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type))))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null)sensors.unregisterListener(light);
         // the night clock goes away with its dimming: hiding the layer alone would leave the panel at 0.01
-        screensaver.forget();dashboard.night(false);restoreBrightness();
+        screensaver.forget();dashboard.night(false);brightness.reset();updateBrightness();
+        if(childLock.active())childLock.setVisibility(View.VISIBLE);
         refreshBanner(); // hides the window, keeps its end (and the end of its blink) armed; back on resume if its time has not run out
         detachHa();stopWake();main.removeCallbacks(tick);if(voice!=null)voice.cancel();super.onPause();}
     @Override public void onDestroy(){main.removeCallbacks(toolsPoll);main.removeCallbacks(bannerTick);if(bannerWindow!=null)bannerWindow.hide();if(service!=null){service.setBannerSink(null);service.alertBlink(false);} // nobody left to end a blink
-        if(navigation!=null)navigation.close();closePanel();closeOnboarding();if(library!=null)library.close();
+        if(navigation!=null)navigation.close();childLock.cancel();closePanel();closeOnboarding();if(library!=null)library.close();
         // the service outlives this activity: a listener left behind holds the old view and its bitmaps
         if(service!=null){
             service.setMusicListener(null);service.setAppearanceListener(null);service.setDiagnostics(null);
@@ -457,15 +554,13 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         }
         detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();bannerPictures.shutdownNow();tilePictures.shutdownNow();diagnostics.shutdown();super.onDestroy();}
     private boolean voiceEnabled(){
-        return getSharedPreferences("helios",MODE_PRIVATE).getBoolean("voice_enabled",true);
+        return !childLock.active()&&getSharedPreferences("helios",MODE_PRIVATE).getBoolean("voice_enabled",true);
     }
     private void setVoiceEnabled(boolean on){
         getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("voice_enabled",on).apply();
         dashboard.setMessage("");
         if(!on){
-            stopWake();pendingVoice=false;
-            if(voice!=null&&busy)voice.cancel();
-            if(service!=null)service.setVoiceState("idle");
+            suspendVoice();
         }else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             requestMicrophone(2);
         }else startWake();
@@ -491,7 +586,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},request);
     }
     private void askBluetoothPermission(){
-        if(!resumed||isDestroyed()||permissionPending||busy||pendingVoice||service==null||!"permission".equals(service.bluetoothState()))return;
+        if(!resumed||isDestroyed()||childLock.active()||permissionPending||busy||pendingVoice||service==null||!"permission".equals(service.bluetoothState()))return;
         if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED){service.checkBluetooth();return;}
         android.content.SharedPreferences prefs=getSharedPreferences("helios",MODE_PRIVATE);
         if(prefs.getBoolean("bluetooth_requested",false))return;
@@ -536,10 +631,11 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         super.onRequestPermissionsResult(request,permissions,grants);
         if(request!=1&&request!=2&&request!=3)return;
         permissionPending=false;
-        if(request==3){if(service!=null)service.checkBluetooth();return;}
+        if(request==3){if(service!=null)service.checkBluetooth();navigation.refresh();return;}
         if(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)setVoiceEnabled(false);
         else if(request==1){if(resumed)startVoice();else pendingVoice=true;}
         else startWake();
+        navigation.refresh();
         askBluetoothPermission();
     }
     private static JSONObject get(String url,String token) throws Exception{
@@ -618,7 +714,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     // --- dashboard ---
     private void renderDashboard(){
         String issue=connectionIssue!=null?connectionIssue:configIssue;
-        dashboard.setIssue(issue);navigation.status(issue==null?I18n.t("HA: połączono, dane aktualne"):issue);
+        dashboard.setIssue(issue);navigation.status(live,issue==null?I18n.t("HA: połączono, dane aktualne"):issue);
         dashboard.render(states,visibility,live);
         if(cameraPreview!=null&&!dashboard.showing(panelItem))closePanel();
         refreshPictures();
@@ -646,6 +742,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         for(DashboardSpec.Item item:spec.allItems())if(item.conditional())visibility.put(item.id,item.visible(states.get(item.visibleEntity)));
     }
     private void tap(DashboardSpec.Item item){
+        if(childLock.active())return;
         if(item.camera()){
             if(!live||config==null||!resumed){toast(I18n.t("Brak połączenia z Home Assistant"));return;}
             closePanel();dashboard.musicOverlay().closePanel();
@@ -925,6 +1022,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
      * closePanel()/onUnavailable(); closed only by the user (while unlocked) or by a successful pairing. allowLater = a legacy connection keeps working meanwhile.
      */
     private void onboarding(boolean allowLater){
+        if(childLock.active())return;
         if(onboardingDialog!=null&&onboardingDialog.isShowing())return;
         closePanel();
         final float s=units();
@@ -1088,6 +1186,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
      * root may have been switched on from the tool itself, and a stale answer would hide half the entries.
      */
     private void toolsDialog(boolean refresh){
+        if(childLock.active())return;
         closePanel();
         if(refresh&&ToolsTrust.mayCall(ToolsBridge.status(this))){
             toolsMenuPending=true;
@@ -1246,44 +1345,13 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(toolsMenuPending){toolsMenuPending=false;main.post(()->toolsDialog(false));}
     }
 
-    private void deviceDialog(){
-        if(service==null)return;
-        closePanel();
-        float d=getResources().getDisplayMetrics().density;int pad=Math.round(12*d);
-        DockController dock=service.dock();DeviceVolume volume=service.volume();
-        LinearLayout column=Theme.dialogColumn(this,16);column.setMinimumWidth(Math.round(360*d));
-        TextView volumeLabel=Theme.label(this,I18n.t("Głośność urządzenia: ")+volume.percent()+"%",16,false);column.addView(volumeLabel);
-        android.widget.SeekBar volumeBar=new android.widget.SeekBar(this);volumeBar.setMax(100);volumeBar.setProgress(volume.percent());Theme.tint(volumeBar);column.addView(volumeBar,new LinearLayout.LayoutParams(-1,Math.round(48*d)));
-        volumeBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(android.widget.SeekBar s,int p,boolean u){volumeLabel.setText(I18n.t("Głośność urządzenia: ")+p+"%");}
-            public void onStartTrackingTouch(android.widget.SeekBar s){}
-            public void onStopTrackingTouch(android.widget.SeekBar s){int applied=volume.set(s.getProgress());volumeLabel.setText(I18n.t("Głośność urządzenia: ")+applied+"%");service.publish();}
-        });
-        boolean lampAvailable=dock.unavailable()==null&&!Boolean.FALSE.equals(dock.dockConnected());
-        TextView lampLabel=Theme.label(this,"",16,false);lampLabel.setPadding(0,pad,0,0);
-        lampLabel.setText(lampAvailable?I18n.t("Lampka docka"):I18n.t("Lampka docka: ")+(dock.unavailable()!=null?dock.unavailable():I18n.t("dock odłączony")));column.addView(lampLabel);
-        android.widget.Switch lamp=new android.widget.Switch(this);lamp.setText(I18n.t("Włączona"));lamp.setTextColor(Theme.current().text);lamp.setThumbTintList(android.content.res.ColorStateList.valueOf(Theme.current().accent));lamp.setChecked(Boolean.TRUE.equals(dock.ledOn()));lamp.setEnabled(lampAvailable);column.addView(lamp,new LinearLayout.LayoutParams(-1,Math.round(48*d)));
-        TextView brightLabel=Theme.label(this,I18n.t("Jasność: ")+(dock.ledBrightness()==null?"—":dock.ledBrightness()+"/10"),16,false);column.addView(brightLabel);
-        android.widget.SeekBar bright=new android.widget.SeekBar(this);bright.setMax(9);bright.setProgress(dock.ledBrightness()==null?6:dock.ledBrightness()-1);bright.setEnabled(lampAvailable);Theme.tint(bright);column.addView(bright,new LinearLayout.LayoutParams(-1,Math.round(48*d)));
-        lamp.setOnCheckedChangeListener((b,on)->network.execute(()->{try{if(on)dock.turnOn();else dock.turnOff();}catch(Exception e){main.post(()->Toast.makeText(this,I18n.t("Lampka: ")+e.getClass().getSimpleName(),Toast.LENGTH_SHORT).show());}}));
-        bright.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(android.widget.SeekBar s,int p,boolean u){brightLabel.setText(I18n.t("Jasność: ")+(p+1)+"/10");}
-            public void onStartTrackingTouch(android.widget.SeekBar s){}
-            public void onStopTrackingTouch(android.widget.SeekBar s){int level=s.getProgress()+1;network.execute(()->{try{dock.setBrightness(level);if(lamp.isChecked())dock.turnOn();}catch(Exception e){main.post(()->Toast.makeText(MainActivity.this,I18n.t("Lampka: ")+e.getClass().getSimpleName(),Toast.LENGTH_SHORT).show());}});}
-        });
-        Button close=Theme.button(this,I18n.t("Zamknij"),false,Theme.dp(this,17),Theme.dp(this,Theme.RADIUS));close.setOnClickListener(v->closePanel());
-        LinearLayout.LayoutParams cl=new LinearLayout.LayoutParams(-1,Math.round(56*d));cl.topMargin=pad;column.addView(close,cl);
-        Dialog dialog=new Dialog(this);panel=dialog;dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);dialog.setContentView(column);dialog.setCanceledOnTouchOutside(true);dialog.setOnCancelListener(x->panel=null);
-        if(dialog.getWindow()!=null)dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-        dialog.show();
-    }
-    @Override public void onState(String text){main.post(()->{if(!isDestroyed())dashboard.setMessage(text);});}
+    @Override public void onState(String text){main.post(()->{if(!isDestroyed()&&voiceEnabled())dashboard.setMessage(text);});}
     @Override public void onEvent(String event,String detail){
         main.post(()->{
             if(isDestroyed())return;
             if(event.equals("microphone_started")){recording=true;}
             if(event.equals("microphone_released")){recording=false;}
-            String state=voiceState(event);if(state!=null&&service!=null)service.setVoiceState(state);
+            String state=voiceState(event);if(state!=null&&service!=null)service.setVoiceState(voiceEnabled()?state:"idle");
             if(event.equals("ready")&&service!=null)service.onVoiceReady();
         });
         try{

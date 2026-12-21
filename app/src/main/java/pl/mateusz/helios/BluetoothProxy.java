@@ -89,6 +89,10 @@ final class BluetoothProxy {
     private volatile String state="waiting";
     private volatile ScanCallback scan;
     private static final long RECHECK_MS=15000;
+    // The Smart Clock 2 downgrades an unfiltered scan to opportunistic after 30 minutes
+    // without onScanFailed. Bound each scan while HA keeps this mains-powered proxy enabled.
+    private static final long SCAN_SESSION_MS=TimeUnit.MINUTES.toMillis(25);
+    private volatile long lastPacketMs=-1;
     private static final int MAX_PENDING=32;
     private long lastScanStart,quietUntil,quietStart;
     private int nextConn=1;
@@ -104,6 +108,11 @@ final class BluetoothProxy {
     boolean canScan(){return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
 
     String state(){return available()?state:"unsupported";}
+    long packetAgeMs(){
+        long packet=lastPacketMs;
+        return packet<0?-1:Math.max(0,SystemClock.elapsedRealtime()-packet);
+    }
+    static boolean renewalDue(long started,long now){return now-started>=SCAN_SESSION_MS;}
     private void status(String next){
         if(!state.equals(next)){state=next;diag(next);}
     }
@@ -145,7 +154,8 @@ final class BluetoothProxy {
             String address=result.getDevice().getAddress();
             synchronized(heard){
                 if(scan!=source||heard.size()>=MAX_REMEMBERED&&!heard.containsKey(address))return;
-                heard.put(address,new Object[]{result.getRssi(),raw,SystemClock.elapsedRealtime()});
+                lastPacketMs=SystemClock.elapsedRealtime();
+                heard.put(address,new Object[]{result.getRssi(),raw,lastPacketMs});
             }
         }catch(SecurityException ignored){} // permission changed while the binder callback was in flight
     }
@@ -170,7 +180,7 @@ final class BluetoothProxy {
         ScanCallback previous=scan;
         scan=null;scanning=false;
         if(flusher!=null){flusher.cancel(false);flusher=null;}
-        synchronized(heard){heard.clear();}
+        synchronized(heard){heard.clear();lastPacketMs=-1;}
         if(previous==null)return;
         try{
             BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();
@@ -190,7 +200,14 @@ final class BluetoothProxy {
             if(!locationEnabled()){stopScanning();status("location_off");again(RECHECK_MS);return;}
             long now=SystemClock.elapsedRealtime();
             if(now<quietUntil){stopScanning();status("busy");again(quietUntil-now);return;}
-            if(scanning){again(RECHECK_MS);return;}
+            boolean renew=scanning&&renewalDue(lastScanStart,now);
+            if(scanning&&!renew){again(RECHECK_MS);return;}
+            if(renew){
+                // Same HA subscription and active GATT links. Drain the last partial batch,
+                // retire this callback and keep the duplicate suppression window.
+                flush();
+                stopScanning();
+            }
             long wait=lastScanStart+SCAN_RESTART_MS-now;
             if(lastScanStart>0&&wait>0){status("retrying");again(wait);return;}
             BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();
@@ -199,6 +216,7 @@ final class BluetoothProxy {
             scan=new Scan();lastScanStart=now;
             scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),scan);
             scanning=true;status("scanning");
+            if(renew)diag("scan_renewed");
             flusher=worker.scheduleWithFixedDelay(this::flush,FLUSH_MS,FLUSH_MS,TimeUnit.MILLISECONDS);
             again(RECHECK_MS);
         }catch(RuntimeException e){

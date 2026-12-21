@@ -21,7 +21,7 @@ final class ScreensaverPolicy {
     private long idleMs;
     private final long minAwakeMs;
     private int enter=DEFAULT_ENTER,exit=DEFAULT_EXIT;
-    private boolean dark,luxKnown,active;
+    private boolean dark,luxKnown,active,manual;
     private long eligibleSince=NEVER;
 
     ScreensaverPolicy(){this(IDLE_MS,MIN_AWAKE_MS);}
@@ -47,13 +47,17 @@ final class ScreensaverPolicy {
     boolean dark(){return luxKnown&&dark;}
 
     /** The activity was resumed: the previous reading says nothing about the room we came back to. */
-    void forget(){luxKnown=false;dark=false;eligibleSince=NEVER;active=false;}
+    void forget(){luxKnown=false;dark=false;interaction();}
 
     /**
      * A touch, or the wake word. Clearing the stamp is the whole guarantee: the next quiet moment starts a
      * fresh wait of {@code max(IDLE, MIN_AWAKE)}, so the panel stays up at least that long after a finger.
      */
-    void interaction(){eligibleSince=NEVER;active=false;}
+    void interaction(){eligibleSince=NEVER;active=false;manual=false;}
+
+    /** One night clock session. Leave HA's mode, brightness thresholds and idle delay intact. */
+    void nightNow(){manual=true;eligibleSince=NEVER;}
+    boolean manual(){return manual;}
 
     /**
      * @param blocked anything that wants the panel visible: a conditional tile, a music session that is not
@@ -61,7 +65,9 @@ final class ScreensaverPolicy {
      * @return whether the night clock should be on screen now.
      */
     boolean update(long now,boolean blocked){
-        if(!environmentAllows()||blocked){eligibleSince=NEVER;active=false;return false;}
+        if(blocked){interaction();return false;}
+        if(manual){active=true;return true;}
+        if(!environmentAllows()){eligibleSince=NEVER;active=false;return false;}
         if(eligibleSince==NEVER)eligibleSince=now;
         active=now-eligibleSince>=Math.max(idleMs,minAwakeMs);
         return active;
@@ -92,7 +98,7 @@ final class ScreensaverPolicy {
     long idleMs(){return idleMs;}
 
     /** Photos belong to a lit room: in the dark the night clock stays black whatever the configuration says. */
-    boolean photosAllowed(){return mode==Mode.ALWAYS&&luxKnown&&!dark;}
+    boolean photosAllowed(){return !manual&&mode==Mode.ALWAYS&&luxKnown&&!dark;}
 
     boolean active(){return active;}
 }

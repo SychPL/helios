@@ -1,11 +1,43 @@
 # Helios na Lenovo Smart Clock 2
 
-## Aktualizacja do 0.24
+## Skróty i tryb dziecięcy
 
-Najpierw zaktualizuj [integrację w HACS](https://github.com/SychPL/ha-helios/blob/v0.24.0/README.pl.md)
-i zrestartuj Home Assistant. Następnie zainstaluj
-[APK](https://github.com/SychPL/helios/releases/tag/v0.24.0) na istniejącej
-aplikacji, aby zachować parowanie i ustawienia.
+Przytrzymaj **HELIOS** w lewym górnym rogu. W zakładce **Skróty** możesz
+przełączać mikrofon i lampkę bez zamykania menu. Po puszczeniu suwaka zegar
+ustawi głośność lub jasność lampki. Dotknij głośnika, żeby wyciszyć dźwięk.
+Kolejne dotknięcie przywróci poprzednią głośność. **Zegar nocny** przyciemnia
+ekran do dotknięcia lub powiadomienia i pozostawia harmonogram bez zmian.
+
+![Zakładka Ekran z trybem dziecięcym na symulowanym zegarze 800×480](docs/images/menu-0241-pl.png)
+
+- **Ekran → Menu i dotyk** ustawia minimalną jasność na cały czas otwarcia
+  menu i przez 15 sekund po dotknięciu pulpitu. Domyślne minimum to 40%.
+  Gdy ekran jest jaśniejszy, otwarcie menu go nie przyciemni.
+- **Ekran → Jasność pulpitu** pozwala ustawić stały poziom jasności
+  aktywnego pulpitu. Przesuń suwak do końca w lewo, żeby wrócić do **Auto**.
+  Helios nie zmienia ustawień Androida. Zegar nocny nadal się przyciemnia.
+- W zakładce **Ekran** możesz też włączyć otwieranie menu jednym dotknięciem
+  napisu HELIOS, wybrać język i zmienić próg ciemności tylko na tym zegarze.
+  **Użyj HA** przywraca oba progi z Home Assistant.
+- **Ekran → Tryb dziecięcy** blokuje dotyk pulpitu i wstrzymuje obsługę głosową
+  Heliosa. Blokada pozostaje po restarcie aplikacji. Jeśli widać zegar nocny,
+  obudź go dotknięciem. **Przytrzymaj kłódkę w lewym górnym rogu przez pełne
+  5 sekund**. Pierścień odlicza czas. Puszczenie lub przesunięcie palca poza
+  kłódkę zeruje licznik. Po odblokowaniu wraca poprzednie ustawienie mikrofonu.
+  Dane z HA, banery i odtwarzanie działają nadal. Blokada obejmuje tylko
+  Heliosa. Systemowe funkcje Androida pozostają dostępne.
+- Dotknij stanu HA w nagłówku menu, żeby przejść do zakładki **Łączność**.
+  Są tam też opcje Bluetooth i parowanie. Aplikacje, narzędzia i aktualizacje
+  znajdziesz w zakładce **System**.
+
+## Aktualizacja do 0.24.1
+
+Jeśli masz już integrację ha-helios 0.24.0, zainstaluj
+[APK 0.24.1](https://github.com/SychPL/helios/releases/tag/v0.24.1)
+na istniejącej aplikacji. Zachowasz parowanie i ustawienia. Home Assistant
+nie wymaga restartu. Przy starszej integracji najpierw zaktualizuj
+[ha-helios w HACS](https://github.com/SychPL/ha-helios/blob/v0.24.0/README.pl.md)
+i uruchom ponownie Home Assistant.
 
 - [Przykładowy pulpit](ha/helios-clock-024.yaml) łączy duży zegar 3×2,
   lampę i dwa wykresy dobowe. Podmień nazwy encji. Format 12/24 godziny
@@ -16,7 +48,9 @@ aplikacji, aby zachować parowanie i ustawienia.
 - W HA wybierz głośnik zegara jako cel `media_player.play_media`.
   Dźwięk z lokalnego pliku i radio działają niezależnie od Music Assistant.
 - [Proxy Bluetooth](docs/SPEC-0.23-bluetooth-proxy.md) przekazuje rozgłoszenia
-  BLE do HA. Android 10 wymaga do tego zgody na lokalizację. Proxy możesz
+  BLE do HA. W zakładce **Łączność** widać czas od ostatniego pakietu. Helios
+  odnawia skan po 25 minutach, żeby zachować odbiór na Androidzie 10.
+  Android wymaga do tego zgody na lokalizację. Proxy możesz
   wyłączyć w opcjach danego zegara w HA.
 - Odmowa dostępu do mikrofonu wyłącza funkcje głosowe bez stałego komunikatu
   na pulpicie. Możesz je ponownie włączyć w menu zegara.
@@ -24,7 +58,7 @@ aplikacji, aby zachować parowanie i ustawienia.
 ## Język i karty
 
 Interfejs zegara obsługuje polski, angielski i niemiecki. Domyślnie korzysta z
-języka Androida; w menu Heliosa można wybrać „Automatycznie”, „Polski”,
+języka Androida. Na dole zakładki **Ekran** można wybrać „Auto”, „Polski”,
 „English” lub „Deutsch”. Dla innych języków systemu używa polskiego. Katalogi
 tłumaczeń są w `app/src/main/assets/i18n/`.
 
@@ -81,7 +115,7 @@ Wersja 0.1.1 zgłasza Heliosa na liście aplikacji ekranu głównego (HOME). Po 
 
 - Godzina i data korzystają z czasu/strefy urządzenia.
 - Encję pogody określa YAML w HA (`weather`); pogoda jest odczytywana co 2 minuty, a przy błędzie zachowany odczyt jest oznaczony jako ostatni. Zmiana encji wywołuje nowy odczyt. `weather: null` ukrywa pogodę.
-- Pierwsze uruchomienie prosi o uprawnienie mikrofonu. Rozmowę uruchamia „Okay Nabu”; mów po komunikacie „Mów teraz”. Opcjonalne pozycje ukrytego menu `Rozmowa` i `Anuluj rozmowę` pozwalają uruchomić, zakończyć wypowiedź lub anulować sesję ręcznie. Można je zmienić/usunąć w HA.
+- Pierwsze uruchomienie prosi o uprawnienie mikrofonu. Rozmowę uruchamia „Okay Nabu”; mów po komunikacie „Mów teraz”. W zakładce **Skróty** możesz rozpocząć rozmowę, zakończyć wypowiedź albo anulować trwającą sesję.
 - Mikrofon 16 kHz/mono/PCM16 ze źródła VOICE_COMMUNICATION jest przesyłany bezpośrednio do Assist WebSocket w HA. Wybrany pipeline używa HA Cloud. TTS odtwarza się po zwolnieniu mikrofonu.
 - Wyjście z aplikacji anuluje rozmowę i zatrzymuje nasłuch hasła.
 - Nie zmienia domyślnego launchera, Google ani ustawień startu po restarcie. Utrzymuje ekran włączony, kiedy jest widoczna. Tryb nocny nie jest jeszcze zaimplementowany.

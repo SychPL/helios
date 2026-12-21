@@ -229,11 +229,23 @@ public final class DashboardView extends FrameLayout {
         long now=System.currentTimeMillis(); // a forecast expires without any HA delta: re-render just that tile (SPEC 0.9 pkt 6.2)
         for(Tile t:tiles.values())if(t.forecastExpiresAt>0&&t.forecastExpiresAt<=now&&lastStates!=null){t.forecastExpiresAt=0;t.render(lastStates,lastLive);}
     }
+    void childMode(boolean locked){
+        brand.setVisibility(locked?INVISIBLE:VISIBLE);
+        setImportantForAccessibility(locked?IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        setDescendantFocusability(locked?FOCUS_BLOCK_DESCENDANTS:FOCUS_BEFORE_DESCENDANTS);
+        if(locked)clearFocus();
+    }
     public void setIssue(String issue){this.issue=issue;refreshStatus();}
     public void setMessage(String message){this.message=message==null?"":message;refreshStatus();}
     private void refreshStatus(){Theme t=Theme.current();status.setText(issue!=null?issue:message);status.setTextColor(issue!=null?t.accent:t.muted);}
     public void connected(boolean value){haConnected=value;connection.setImageTintList(ColorStateList.valueOf(value?Theme.HA_CONNECTED:Theme.current().muted));connection.setContentDescription(value?I18n.t("Home Assistant: połączono"):I18n.t("Home Assistant: brak aktualnego połączenia"));}
-    public void onBrandHold(Runnable action){brand.setContentDescription(I18n.t("Helios. Przytrzymaj, aby otworzyć menu."));brand.setOnLongClickListener(v->{action.run();return true;});}
+    /** Hold always works. A quick tap is opt-in so old dashboards keep their accidental-touch guard. */
+    void onBrandMenu(boolean quickTap,Runnable action){
+        brand.setContentDescription(quickTap?I18n.t("Helios. Dotknij, aby otworzyć menu."):I18n.t("Helios. Przytrzymaj, aby otworzyć menu."));
+        brand.setOnLongClickListener(v->{action.run();return true;});
+        brand.setOnClickListener(quickTap?v->action.run():null);
+        brand.setClickable(quickTap);
+    }
     /** Calls in flight by item id, kept apart from the views: a page rebuilt mid-call shows its spinner again. */
     private final Set<String> pendingIds=new HashSet<>();
     public void pending(String id,boolean on){if(on)pendingIds.add(id);else pendingIds.remove(id);Tile t=tiles.get(id);if(t!=null)t.pending(on);}

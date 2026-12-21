@@ -8,8 +8,8 @@ android {
         applicationId 'pl.mateusz.helios'
         minSdk 27
         targetSdk 29
-        versionCode 50
-        versionName '0.24.0'
+        versionCode 51
+        versionName '0.24.1'
     }
     testOptions { unitTests.returnDefaultValues = true } // android.content.Intent in the JVM updater tests
     lint { disable 'ExpiredTargetSdkVersion' } // a sideloaded launcher for one Android 10 device, never Google Play; targetSdk stays 29 on purpose
@@ -25,3 +25,35 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
+
+// A signed APK can still be missing its assets. Verify the archive that users
+// install, including after an incremental build with nothing to recompile.
+def verifyDebugApk = tasks.register('verifyDebugApk') {
+    dependsOn 'packageDebug'
+    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
+    def assets = fileTree('src/main/assets')
+    def withNativeEngine = !android.sourceSets.main.jniLibs.srcDirs.empty
+    inputs.file(apk)
+    inputs.files(assets)
+    doLast {
+        new java.util.zip.ZipFile(apk.get().asFile).withCloseable { archive ->
+            def required = ['assets/Geist.ttf', 'assets/GeistMono.ttf',
+                            'assets/materialdesignicons-webfont.ttf', 'assets/mdi-codepoints.txt',
+                            'assets/wakeword/okay_nabu.tflite', 'assets/i18n/en.json', 'assets/i18n/de.json']
+            if (withNativeEngine) required.add('lib/armeabi-v7a/libmicrowakeword.so')
+            required.each { path ->
+                if (!archive.getEntry(path)?.size) throw new GradleException("Missing or empty APK file: $path")
+            }
+            assets.visit { source ->
+                if (source.directory) return
+                def path = 'assets/' + source.relativePath.pathString
+                def entry = archive.getEntry(path)
+                if (entry == null || !Arrays.equals(source.file.bytes, archive.getInputStream(entry).bytes)) {
+                    throw new GradleException("Missing or stale APK asset: $path")
+                }
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == 'assembleDebug' }.configureEach { dependsOn verifyDebugApk }

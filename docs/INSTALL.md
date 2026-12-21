@@ -116,7 +116,7 @@ device, non-admin and local-network-only, and gives the clock that user's token.
 5. **Assign the device to an area** (bedroom, kitchen, ...). From the next
    conversation on, voice commands carry that room as context.
 
-Re-pairing later (clock menu -> *Paruj z HA*) replaces the user and token, and
+Re-pairing later (**HELIOS → Connections → Pair with HA**) replaces the user and token, and
 only removes the old one once the new pairing succeeded. Deleting the
 integration deletes the clock's user, its Music Assistant token and its stored
 images; the clock notices, stops reconnecting and asks to be paired again.
@@ -142,11 +142,13 @@ never revokes it.
   the clock shows a fallback layout with just the time. See
   [ha-dashboard.md](ha-dashboard.md) for the tile schema, and `ha/` for example
   manifests - they describe one specific home and are meant to be edited.
-- **Updates.** The clock's hidden menu (long-press the HELIOS label) can check
-  GitHub releases and install a newer APK through the Android package installer.
-  Sideloaded updates also work: `adb install -r` keeps the pairing and settings.
-- **Clock tools (optional).** The same hidden menu has an entry *Narzędzia
-  zegara*. It talks to a separate app,
+- **Clock menu.** Hold **HELIOS** in the top left corner to open
+  [quick controls](../README.md#quick-controls-and-child-mode). If the clock
+  shows a padlock, hold that icon for five seconds to leave child mode.
+- **Updates.** Choose **System → Helios update** to check GitHub releases and
+  install a newer APK through the Android package installer. You can also use
+  `adb install -r` to keep pairing and settings.
+- **Clock tools (optional).** **System → Clock tools** talks to a separate app,
   [smartclock2tool](https://github.com/SychPL/smartclock2tool), which does the things
   Helios itself is not allowed to do: turn ADB on or off, grant a permission,
   set the home screen app, free the microphone from the factory Google shell,

@@ -147,6 +147,19 @@ GATT aplikacja może wstrzymać skan na maksymalnie 15 s, po co najmniej
 10 s skanowania. Kolejne identyczne rozgłoszenia tego samego urządzenia
 są pomijane przez 3 s. Zamknięcie kanału i wyłączenie proxy zatrzymują skan.
 
+Na zegarze z Androidem 10 po 30 minutach ciągłego skanowania system
+[przełączał skan w tryb pasywny](https://android.googlesource.com/platform/packages/apps/Bluetooth/+/refs/heads/android10-dev/src/com/android/bluetooth/gatt/ScanManager.java#741).
+Aplikacja nie otrzymywała błędu, a do HA przestawały docierać pakiety.
+Od wersji 0.24.1 Helios odnawia skan przy pierwszym sprawdzeniu po
+25 minutach jego pracy. Najpierw wysyła końcówkę bufora. Zachowuje
+subskrypcję HA, pamięć duplikatów i połączenia GATT. Nadal sprawdza
+zgodę użytkownika, stan radia, lokalizację i przerwy wymagane przez GATT.
+
+W menu **HELIOS → Łączność** pod stanem skanera widać czas od ostatniego
+lokalnie odebranego pakietu BLE. Po starcie skanu do pierwszego pakietu
+widoczny jest komunikat o oczekiwaniu. Licznik w panelu HA dotyczy pakietów,
+które dotarły do integracji po grupowaniu i odfiltrowaniu duplikatów.
+
 ### 3.3 Połączenia
 
 Zegar oferuje trzy sloty GATT. Po połączeniu wywołuje `discoverServices`
