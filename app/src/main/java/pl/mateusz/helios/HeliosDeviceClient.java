@@ -44,14 +44,17 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
     private final Set<String> busy=ConcurrentHashMap.newKeySet();
     private final Object publishLock=new Object();
     private Telemetry lastSent;
+    private volatile BluetoothProxy bluetooth; // SPEC 0.23: null on hardware without Bluetooth LE
     private long lastSentAt;
     private ScheduledFuture<?> scheduledPublish;
 
     HeliosDeviceClient(HaDashboardClient ha,String installationId,Supplier<Telemetry> telemetry,CommandHandler handler,Listener listener){
         this.ha=ha;this.installationId=installationId;this.telemetry=telemetry;this.handler=handler;this.listener=listener;
     }
+    /** Before start(): the proxy's commands and events ride this channel and end with its subscription. */
+    void bluetooth(BluetoothProxy proxy){bluetooth=proxy!=null&&proxy.available()?proxy:null;}
     void start(){ha.attach(this);}
-    void stop(){ha.detach(this);synchronized(this){cancelResubscribe();}worker.shutdownNow();scheduler.shutdownNow();}
+    void stop(){ha.detach(this);synchronized(this){cancelResubscribe();}BluetoothProxy bt=bluetooth;if(bt!=null)bt.stop();worker.shutdownNow();scheduler.shutdownNow();}
     String deviceId(){return deviceId;}
     String areaId(){return areaId;}
     String deviceName(){return deviceName;}
@@ -68,9 +71,14 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
         Telemetry now=telemetry.get();
         try{
             JSONObject payload=new JSONObject().put("type","helios/connect").put("protocol",PROTOCOL).put("installation_id",installationId)
-                .put("app_version",now.appVersion).put("version_code",now.versionCode).put("capabilities",new org.json.JSONArray(Arrays.asList("lamp","volume","music")));
+                .put("app_version",now.appVersion).put("version_code",now.versionCode).put("capabilities",new org.json.JSONArray(capabilities()));
             ha.subscribe(payload,event->handle(gen,event),code->rejected(gen,code));
         }catch(Exception e){ended(gen,true);}
+    }
+    List<String> capabilities(){
+        List<String> all=new ArrayList<>(Arrays.asList("lamp","volume","music"));
+        if(bluetooth!=null)all.add(BluetoothProxy.CAPABILITY);
+        return all;
     }
     /** Subscription refused or lost; the argument is HA's error.code ("disconnected" when the socket went): unauthorized = entry gone, no retry. */
     private void rejected(int gen,String code){
@@ -90,6 +98,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
                 if(listener!=null)listener.onDevice(deviceId,areaId,deviceName);
                 synchronized(publishLock){lastSent=null;}
                 publish();
+                {BluetoothProxy bt=bluetooth;if(bt!=null)bt.start(payload->{if(gen==generation)try{ha.request(payload,r->{});}catch(Exception ignored){}});}
                 break;
             case "device": // HA renamed or moved the device: keep the player name and voice context in step
                 areaId=event.isNull("area_id")?null:event.optString("area_id",null);
@@ -98,7 +107,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
                 break;
             case "command":execute(gen,event);break;
             case "appearance":{JSONObject a=event.optJSONObject("appearance");if(a!=null&&listener!=null)listener.onAppearance(a);break;}
-            case "connection":{if(listener!=null)listener.onConnection(event);break;}
+            case "connection":{BluetoothProxy bt=bluetooth;if(bt!=null)bt.setEnabled(event.optBoolean("bluetooth",true));if(listener!=null)listener.onConnection(event);break;}
             case "removed":ended(gen,true);break; // integration reloaded or the entry is going: try again, the socket is still ours
             case "replaced":ended(gen,false);if(listener!=null)listener.onChannelIssue(I18n.t("Inne urządzenie przejęło to parowanie"));break;
             default:break;
@@ -107,6 +116,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
     private synchronized void ended(int gen,boolean retry){
         if(gen!=generation)return;
         generation++;active=false;deviceId=null;areaId=null;
+        {BluetoothProxy bt=bluetooth;if(bt!=null)bt.stop();} // SPEC 0.23: no connection outlives the subscription that asked for it
         synchronized(publishLock){if(scheduledPublish!=null){scheduledPublish.cancel(false);scheduledPublish=null;}}
         if(listener!=null)listener.onDevice(null,null,deviceName);
         if(retry)scheduleResubscribe();
@@ -140,6 +150,12 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
     private void execute(int gen,JSONObject event){
         String requestId=event.optString("request_id","");String command=event.optString("command","");
         JSONObject args=event.optJSONObject("args");if(args==null)args=new JSONObject();
+        if(command.startsWith("bt.")){ // SPEC 0.23 pkt 2.2: never behind the hardware queue; each connection orders its own operations
+            BluetoothProxy bt=bluetooth;
+            String refused=bt==null?"unknown_command":BluetoothProxy.validate(command,args);
+            if(refused!=null){result(gen,requestId,"error",refused);return;}
+            bt.execute(command,args,(status,code,data)->result(gen,requestId,status,code,data));return;
+        }
         String invalid=validate(command,args);
         if(invalid!=null){result(gen,requestId,"error",invalid);return;}
         if(command.equals("banner.show")){ // SPEC 0.22 pkt 2: never behind the hardware queue, never busy; the handler only hands it to the UI thread, so arrival order is screen order
@@ -170,11 +186,13 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
             default:return null;
         }
     }
-    private void result(int gen,String requestId,String status,String code){
+    private void result(int gen,String requestId,String status,String code){result(gen,requestId,status,code,null);}
+    private void result(int gen,String requestId,String status,String code,JSONObject data){
         if(gen!=generation)return;
         try{
             JSONObject payload=new JSONObject().put("type","helios/result").put("request_id",requestId).put("status",status);
             if(code!=null)payload.put("code",code);
+            if(data!=null)payload.put("data",data);
             ha.request(payload,r->{if(!r.optBoolean("success",true))ended(gen,true);}); // a refused result = the subscription is gone (SPEC 0.10 pkt 8.1)
         }catch(Exception ignored){}
     }

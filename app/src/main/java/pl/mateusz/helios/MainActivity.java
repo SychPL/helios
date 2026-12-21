@@ -93,6 +93,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             if(screensaver.luxKnown())service.setLux(screensaver.lux());
             service.setOnDeviceLost(()->{if(voice!=null)voice.cancelFollowUp();});
             service.setDiagnostics(MainActivity.this::onEvent);
+            askBluetoothPermission();
             service.setAppearanceListener((appearance,background)->{
                 applyScreensaverConfig(appearance.screensaver);
                 dashboard.setBackdrop(background,appearance.image?appearance.dim:0);dashboard.applyTheme();});
@@ -417,9 +418,14 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;}
         startVoice();
     }
+    /** SPEC 0.23 pkt 3.1: asked only once the microphone is settled - Android drops a second request made while one is open. Called at bind and again when the microphone is granted. */
+    private void askBluetoothPermission(){
+        if(service!=null&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&service.bluetoothNeedsPermission())requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},3);
+    }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
-        if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED){if(request==1){if(resumed)startVoice();else pendingVoice=true;}else startWake();}
+        if(request==3){if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED&&service!=null)service.bluetoothPermissionGranted();return;} // Bluetooth proxy: refused = the clock simply does not scan
+        if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED){if(request==1){if(resumed)startVoice();else pendingVoice=true;}else startWake();askBluetoothPermission();}
         else dashboard.setMessage(I18n.t("Zezwól na mikrofon, aby rozmawiać."));
     }
     private static JSONObject get(String url,String token) throws Exception{

@@ -29,6 +29,7 @@ public final class HeliosService extends Service {
     private String installationId;
     private HaDashboardClient ha;
     private HeliosDeviceClient device;
+    private BluetoothProxy bluetooth; // SPEC 0.23: one per service; its connections belong to the current channel
     private DockController dock;
     private DeviceVolume volume;
     private volatile String voiceState="idle",deviceId;
@@ -117,7 +118,11 @@ public final class HeliosService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){return START_STICKY;}
     @Override public IBinder onBind(Intent intent){return binder;}
-    @Override public void onDestroy(){stopHa();stopMusic();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    /** SPEC 0.23 pkt 3.1: true when the clock could scan for Home Assistant but lacks the location permission Android ties scanning to. */
+    boolean bluetoothNeedsPermission(){BluetoothProxy bt=bluetooth();return bt.available()&&!bt.canScan();}
+    private BluetoothProxy bluetooth(){if(bluetooth==null)bluetooth=new BluetoothProxy(this,this::diag);return bluetooth;} // main thread only
+    void bluetoothPermissionGranted(){if(bluetooth!=null)bluetooth.permissionChanged();}
 
     JSONObject connection(){return connection;}
     HaDashboardClient ha(){return ha;}
@@ -566,6 +571,7 @@ public final class HeliosService extends Service {
             if(onDeviceChanged!=null)onDeviceChanged.accept(id);
             });}
         });
+        device.bluetooth(bluetooth());
         device.start();ha.start();
     }
     private void stopHa(){if(device!=null){device.stop();device=null;}if(ha!=null){ha.stop();ha=null;}deviceId=null;}
