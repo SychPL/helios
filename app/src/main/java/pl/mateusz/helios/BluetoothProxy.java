@@ -85,7 +85,11 @@ final class BluetoothProxy {
     private final Map<String,Object[]> forwarded=new HashMap<>(); // address -> bytes, time sent; worker thread only
     private final Map<Integer,Link> links=new HashMap<>();
     private Sender sender; // null while the channel is down
-    private boolean enabled=true,scanning;
+    private boolean enabled,scanning;
+    private volatile String state="waiting";
+    private volatile ScanCallback scan;
+    private static final long RECHECK_MS=15000;
+    private static final int MAX_PENDING=32;
     private long lastScanStart,quietUntil,quietStart;
     private int nextConn=1;
     private ScheduledFuture<?> flusher,retry;
@@ -99,31 +103,51 @@ final class BluetoothProxy {
     boolean available(){return adapter!=null;}
     boolean canScan(){return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
 
-    /** The channel is up: scan and accept commands. */
-    void start(Sender sender){run(()->{this.sender=sender;refresh();});}
-    /** The channel is gone: nothing may stay connected on behalf of a Home Assistant that cannot reach it. */
-    void stop(){run(()->{sender=null;closeAll();refresh();});}
+    String state(){return available()?state:"unsupported";}
+    private void status(String next){
+        if(!state.equals(next)){state=next;diag(next);}
+    }
+    private boolean locationEnabled(){
+        android.location.LocationManager manager=(android.location.LocationManager)context.getSystemService(Context.LOCATION_SERVICE);
+        if(android.os.Build.VERSION.SDK_INT>=28)return manager!=null&&manager.isLocationEnabled();
+        return android.provider.Settings.Secure.getInt(context.getContentResolver(),android.provider.Settings.Secure.LOCATION_MODE,0)!=0;
+    }
+    /** Each subscription starts disabled until HA confirms a registered scanner in the connection event. */
+    void start(Sender sender){run(()->{reset();this.sender=sender;refresh();});}
+    private void reset(){
+        sender=null;enabled=false;quietUntil=quietStart=0;closeAll();refresh();
+    }
+    void stop(){run(this::reset);}
     /** The proxy switch from the integration's options. */
-    void setEnabled(boolean on){run(()->{if(enabled==on)return;enabled=on;if(!on)closeAll();refresh();});}
+    void setEnabled(boolean on){run(()->{if(enabled==on||sender==null)return;enabled=on;if(!on){quietUntil=quietStart=0;closeAll();}refresh();});}
     /** The location permission was just granted. */
     void permissionChanged(){run(this::refresh);}
-    void shutdown(){run(()->{sender=null;closeAll();refresh();});worker.shutdown();}
+    void shutdown(){stop();worker.shutdown();}
 
     private void run(Runnable task){try{worker.execute(task);}catch(RejectedExecutionException ignored){}}
     private void diag(String detail){if(diagnostics!=null)diagnostics.accept("bluetooth",detail);}
 
     // ---- scanning ----
 
-    private final ScanCallback scan=new ScanCallback(){
-        @Override public void onScanResult(int type,ScanResult result){heard(result);}
-        @Override public void onBatchScanResults(List<ScanResult> results){for(ScanResult result:results)heard(result);}
-        @Override public void onScanFailed(int code){run(()->{diag("scan_failed "+code);scanning=false;again(30000);});}
-    };
-    private void heard(ScanResult result){
-        if(result.getScanRecord()==null)return;
+    private final class Scan extends ScanCallback {
+        @Override public void onScanResult(int type,ScanResult result){heard(this,result);}
+        @Override public void onBatchScanResults(List<ScanResult> results){for(ScanResult result:results)heard(this,result);}
+        @Override public void onScanFailed(int code){run(()->{
+            if(scan!=this)return; // a callback from a previous subscription
+            diag("scan_failed "+code);stopScanning();status("retrying");again(30000);
+        });}
+    }
+    private void heard(ScanCallback source,ScanResult result){
+        if(scan!=source||result.getScanRecord()==null||result.getDevice()==null)return;
         byte[] raw=trim(result.getScanRecord().getBytes());
-        if(raw.length==0)return;
-        synchronized(heard){heard.put(result.getDevice().getAddress(),new Object[]{result.getRssi(),raw,SystemClock.elapsedRealtime()});}
+        if(raw.length==0||raw.length>62)return;
+        try{
+            String address=result.getDevice().getAddress();
+            synchronized(heard){
+                if(scan!=source||heard.size()>=MAX_REMEMBERED&&!heard.containsKey(address))return;
+                heard.put(address,new Object[]{result.getRssi(),raw,SystemClock.elapsedRealtime()});
+            }
+        }catch(SecurityException ignored){} // permission changed while the binder callback was in flight
     }
     /** Android pads the advertisement and scan response to 62 bytes with zeros: keep the structures, drop the padding. */
     static byte[] trim(byte[] raw){
@@ -142,38 +166,51 @@ final class BluetoothProxy {
         else if(now>=quietUntil)return; // stopped for another reason, or already due back: nothing to extend
         quietUntil=Math.min(Math.max(quietUntil,now+ms),quietStart+MAX_QUIET_MS);
     }
-    /** Brings scanning in line with: channel up, proxy enabled, permission granted, adapter on, no quiet period running. */
-    private void refresh(){
-        if(adapter==null)return;
-        long quiet=quietUntil-SystemClock.elapsedRealtime();
-        boolean want=sender!=null&&enabled&&canScan()&&quiet<=0;
-        if(!want){
-            if(quiet>0)again(quiet);
-            if(scanning){scanning=false;try{BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();if(scanner!=null)scanner.stopScan(scan);}catch(RuntimeException e){diag("stop_failed "+e);}}
-            if(flusher!=null){flusher.cancel(false);flusher=null;}
-            synchronized(heard){heard.clear();}
-            if(sender==null||!enabled)forwarded.clear();
-            return;
-        }
-        if(scanning)return;
-        if(!adapter.isEnabled()){adapter.enable();again(5000);return;} // the clock has no settings screen to switch Bluetooth on
-        long wait=lastScanStart+SCAN_RESTART_MS-SystemClock.elapsedRealtime();
-        if(wait>0){again(wait);return;}
-        BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();
-        if(scanner==null){again(5000);return;}
+    private void stopScanning(){
+        ScanCallback previous=scan;
+        scan=null;scanning=false;
+        if(flusher!=null){flusher.cancel(false);flusher=null;}
+        synchronized(heard){heard.clear();}
+        if(previous==null)return;
         try{
-            // balanced, not low latency: the clock's first jobs are voice and music, which share this 2.4 GHz radio over Wi-Fi
+            BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();
+            if(scanner!=null)scanner.stopScan(previous);
+        }catch(RuntimeException e){diag("stop_failed "+e.getClass().getSimpleName());}
+    }
+    /** Keep the radio under the owner's control and re-check Android switches even when no packets arrive. */
+    private void refresh(){
+        if(retry!=null){retry.cancel(false);retry=null;}
+        if(adapter==null||sender==null||!enabled){
+            stopScanning();forwarded.clear();
+            status(adapter==null?"unsupported":sender==null?"waiting":"disabled");return;
+        }
+        try{
+            if(!canScan()){stopScanning();status("permission");again(RECHECK_MS);return;}
+            if(!adapter.isEnabled()){stopScanning();status("radio_off");again(RECHECK_MS);return;}
+            if(!locationEnabled()){stopScanning();status("location_off");again(RECHECK_MS);return;}
+            long now=SystemClock.elapsedRealtime();
+            if(now<quietUntil){stopScanning();status("busy");again(quietUntil-now);return;}
+            if(scanning){again(RECHECK_MS);return;}
+            long wait=lastScanStart+SCAN_RESTART_MS-now;
+            if(lastScanStart>0&&wait>0){status("retrying");again(wait);return;}
+            BluetoothLeScanner scanner=adapter.getBluetoothLeScanner();
+            if(scanner==null){status("retrying");again(5000);return;}
+            // Balanced scans leave time on the shared 2.4 GHz radio for voice and music.
+            scan=new Scan();lastScanStart=now;
             scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(),scan);
-            scanning=true;lastScanStart=SystemClock.elapsedRealtime();diag("scanning");
-        }catch(RuntimeException e){diag("scan_error "+e);again(30000);return;}
-        if(flusher==null)flusher=worker.scheduleWithFixedDelay(this::flush,FLUSH_MS,FLUSH_MS,TimeUnit.MILLISECONDS);
+            scanning=true;status("scanning");
+            flusher=worker.scheduleWithFixedDelay(this::flush,FLUSH_MS,FLUSH_MS,TimeUnit.MILLISECONDS);
+            again(RECHECK_MS);
+        }catch(RuntimeException e){
+            stopScanning();status("retrying");diag("scan_error "+e.getClass().getSimpleName());again(30000);
+        }
     }
     /** Newest advertisement per address since the last flush, in messages of at most BATCH. */
     private void flush(){
         List<Map.Entry<String,Object[]>> batch;
         synchronized(heard){if(heard.isEmpty())return;batch=new ArrayList<>(heard.entrySet());heard.clear();}
         Sender to=sender;
-        if(to==null)return;
+        if(to==null||!enabled||!scanning)return;
         long now=SystemClock.elapsedRealtime();
         try{
             JSONArray items=new JSONArray();
@@ -187,7 +224,7 @@ final class BluetoothProxy {
                 if(items.length()==BATCH){to.send(new JSONObject().put("type","helios/bt/adv").put("adv",items));items=new JSONArray();}
             }
             if(items.length()>0)to.send(new JSONObject().put("type","helios/bt/adv").put("adv",items));
-        }catch(Exception e){diag("flush_error "+e);}
+        }catch(Exception e){diag("flush_error "+e.getClass().getSimpleName());}
     }
 
     // ---- commands ----
@@ -195,7 +232,7 @@ final class BluetoothProxy {
     /** Shape and ranges only; null when the command may run. */
     static String validate(String command,JSONObject args){
         if(!COMMANDS.contains(command))return "unknown_command";
-        if(args.has("attempt")&&!(args.opt("attempt") instanceof Integer))return "invalid_args";
+        if(args.has("attempt")&&(!(args.opt("attempt") instanceof Integer)||args.optInt("attempt")<0))return "invalid_args";
         if(command.equals("bt.connect")){
             Object address=args.opt("address"),timeout=args.opt("timeout_ms");
             return address instanceof String&&ADDRESS.matcher((String)address).matches()&&timeout instanceof Integer&&(Integer)timeout>=1000&&(Integer)timeout<=30000?null:"invalid_args";
@@ -204,14 +241,14 @@ final class BluetoothProxy {
             Object address=args.opt("address");
             return address instanceof String&&ADDRESS.matcher((String)address).matches()?null:"invalid_args";
         }
-        if(!(args.opt("conn") instanceof Integer))return "invalid_args";
+        if(!(args.opt("conn") instanceof Integer)||args.optInt("conn")<=0)return "invalid_args";
         if(command.equals("bt.disconnect"))return null;
         if(!(args.opt("handle") instanceof Integer)||(Integer)args.opt("handle")<0)return "invalid_args";
         if(command.equals("bt.notify"))return args.opt("enable") instanceof Boolean?null:"invalid_args";
         if(command.equals("bt.write")&&!(args.opt("response") instanceof Boolean))return "invalid_args";
         if(command.equals("bt.write")||command.equals("bt.write_descriptor")){
             Object data=args.opt("data");
-            if(!(data instanceof String))return "invalid_args";
+            if(!(data instanceof String)||((String)data).length()>4*((MAX_WRITE+2)/3))return "invalid_args";
             try{return Base64.getDecoder().decode((String)data).length<=MAX_WRITE?null:"invalid_args";}catch(IllegalArgumentException e){return "invalid_args";}
         }
         return null;
@@ -244,11 +281,13 @@ final class BluetoothProxy {
         BluetoothDevice device=adapter.getRemoteDevice(address);
         Link link=new Link(nextConn++,address,args.optInt("attempt",-1),reply);
         links.put(link.id,link);
-        stepAside(QUIET_WHILE_CONNECTING_MS);
-        refresh(); // steps the scan aside for the attempt, when it is its turn to
-        link.gatt=device.connectGatt(context,false,link,BluetoothDevice.TRANSPORT_LE);
-        if(link.gatt==null){link.close("connect_failed",false);return;}
-        link.arm(args.getInt("timeout_ms"));
+        try{
+            stepAside(QUIET_WHILE_CONNECTING_MS);
+            refresh();
+            link.gatt=device.connectGatt(context,false,link,BluetoothDevice.TRANSPORT_LE);
+            if(link.gatt==null){link.close("connect_failed",false);return;}
+            link.arm(args.getInt("timeout_ms"));
+        }catch(RuntimeException e){link.close("connect_failed",false);}
     }
     private void closeAll(){for(Link link:new ArrayList<>(links.values()))link.close("channel_closed",false);}
 
@@ -289,7 +328,10 @@ final class BluetoothProxy {
         void close(String code,boolean unsolicited){
             if(closed)return;
             closed=true;disarm();links.remove(id);
-            if(gatt!=null){try{gatt.disconnect();gatt.close();}catch(RuntimeException ignored){}}
+            if(gatt!=null){
+                try{gatt.disconnect();}catch(RuntimeException ignored){}
+                try{gatt.close();}catch(RuntimeException ignored){}
+            }
             if(connecting!=null){Reply reply=connecting;connecting=null;reply.done("error",code,null);unsolicited=false;refresh();}
             if(current!=null){current.reply.done("error","disconnected",null);current=null;}
             for(Operation waiting:queue)waiting.reply.done("error","disconnected",null);
@@ -300,6 +342,7 @@ final class BluetoothProxy {
 
         void enqueue(Operation operation){
             if(connecting!=null){operation.reply.done("error","not_connected",null);return;}
+            if(queue.size()>=MAX_PENDING){operation.reply.done("error","queue_full",null);return;}
             queue.add(operation);next();
         }
         private void next(){
@@ -390,8 +433,10 @@ final class BluetoothProxy {
                 // No MTU request: the Sanitas SBM 67 answered one after 640 ms and then sent nothing, and once hung up 80 ms after it;
                 // without it (as from a PC) the same monitor delivers. A device that wants a larger MTU asks for it itself and
                 // onMtuChanged records it. ponytail: no way for HA to ask for a bigger MTU; add a bt.connect argument if an integration needs one.
-                if(state==BluetoothProfile.STATE_CONNECTED)g.discoverServices();
-                else if(state==BluetoothProfile.STATE_DISCONNECTED)close("gatt_"+status,true);
+                if(status!=BluetoothGatt.GATT_SUCCESS||state==BluetoothProfile.STATE_DISCONNECTED){close("gatt_"+status,true);return;}
+                if(state==BluetoothProfile.STATE_CONNECTED)try{
+                    if(!g.discoverServices())close("discovery_failed",false);
+                }catch(RuntimeException e){close("discovery_failed",false);}
             });
         }
         @Override public void onMtuChanged(BluetoothGatt g,int size,int status){

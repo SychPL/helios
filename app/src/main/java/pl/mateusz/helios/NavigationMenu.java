@@ -29,7 +29,9 @@ final class NavigationMenu {
     private String status="";
     interface Actions {void talk();void cancel();void pair();void device();void update();void tools();
         /** Label with the live reading, and a tap that steps the darkness threshold (SPEC 0.13 pkt 3). */
-        String screensaverLabel();void screensaverStep();}
+        String screensaverLabel();void screensaverStep();
+        boolean voiceEnabled();void toggleVoice();
+        String bluetoothLabel();void bluetoothSettings();}
     private final Actions actions;
     NavigationMenu(Activity activity,java.util.function.Supplier<org.json.JSONObject> connection,java.util.function.BooleanSupplier updateBusy,Actions actions){this.activity=activity;this.connection=connection;this.updateBusy=updateBusy;this.actions=actions;}
     private int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density);}
@@ -48,8 +50,12 @@ final class NavigationMenu {
         TextView diagnostics=Theme.label(activity,"",13,true);diagnostics.setPadding(dp(8),0,dp(8),dp(8));
         org.json.JSONObject cfg=connection.get();
         diagnostics.setText("Helios "+BuildConfig.VERSION_NAME+"\nHA: "+(cfg==null?I18n.t("brak parowania"):cfg.optString("url",""))+"\n"+status);rows.addView(diagnostics);
-        button(rows,I18n.t("Rozmowa z Nabu"),()->{close();actions.talk();});
-        button(rows,I18n.t("Anuluj rozmowę"),()->{close();actions.cancel();});
+        button(rows,actions.voiceEnabled()?I18n.t("Mikrofon Heliosa: włączony"):I18n.t("Mikrofon Heliosa: wyłączony"),()->{close();actions.toggleVoice();});
+        if(actions.voiceEnabled()){
+            button(rows,I18n.t("Rozmowa z Nabu"),()->{close();actions.talk();});
+            button(rows,I18n.t("Anuluj rozmowę"),()->{close();actions.cancel();});
+        }
+        button(rows,actions.bluetoothLabel(),()->{close();actions.bluetoothSettings();});
         Button language=button(rows,languageLabel(),()->{});
         language.setOnClickListener(v->{
             I18n.choose(activity,Translations.nextChoice(I18n.choice()));

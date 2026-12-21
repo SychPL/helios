@@ -54,12 +54,10 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         main.removeCallbacks(unboost);main.postDelayed(unboost,15_000);
     }
     private final ExecutorService network=Executors.newSingleThreadExecutor();
-    /** SPEC 0.22: tile pictures (a camera can take seconds) and the banner picture each on their own thread, never behind each other. */
-    // Banner pictures: a thread each (bounded by how often automations send banners; each ends within its 13 s of timeouts), so an
-    // older banner's slow picture never holds back the newer one. Tile pictures: two at a time - one slow camera does not stall the
-    // rest, and many cameras on many pages never hold more than two picture buffers (up to 6 MB each) at once.
-    // ponytail: two tile workers; with three or more slow cameras on short refresh the last one waits its turn
-    private final ExecutorService bannerPictures=Executors.newCachedThreadPool(),tilePictures=Executors.newFixedThreadPool(2);
+    // Two downloads plus the newest waiting banner. Superseded jobs must not exhaust the clock's memory.
+    private final ExecutorService bannerPictures=new java.util.concurrent.ThreadPoolExecutor(2,2,30,java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(1),new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+    private final ExecutorService tilePictures=Executors.newFixedThreadPool(2);
     private final ExecutorService diagnostics=Executors.newSingleThreadExecutor();
     private final ExecutorService audio=Executors.newSingleThreadExecutor();
     private WakeWordListener wakeListener;
@@ -93,6 +91,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             if(screensaver.luxKnown())service.setLux(screensaver.lux());
             service.setOnDeviceLost(()->{if(voice!=null)voice.cancelFollowUp();});
             service.setDiagnostics(MainActivity.this::onEvent);
+            service.setBluetoothListener(MainActivity.this::askBluetoothPermission);
             askBluetoothPermission();
             service.setAppearanceListener((appearance,background)->{
                 applyScreensaverConfig(appearance.screensaver);
@@ -123,7 +122,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         @Override public void onDashboard(JSONObject raw,DashboardSpec received,Map<String,EntityStates.Entity> snapshot,String issue){
             update(()->{
                 if(received!=null&&(specRaw==null||!raw.toString().equals(specRaw.toString()))){
-                    spec=received;specRaw=raw;visibility.clear();alertOffs.clear();silencedBlinks.clear();pictureKeys.clear();pictureDue.clear();closePanel();dashboard.setSpec(spec,MainActivity.this::tap);
+                    spec=received;specRaw=raw;visibility.clear();alertOffs.clear();silencedBlinks.clear();pictureKeys.clear();pictureDue.clear();trendDue.clear();closePanel();dashboard.setSpec(spec,MainActivity.this::tap);
                     onEvent("dashboard_configured","items="+spec.items.size());
                 }
                 if(received==null&&specRaw==null){spec=DashboardSpec.fallback();dashboard.setSpec(spec,MainActivity.this::tap);}
@@ -157,6 +156,32 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     private final Runnable bannerTick=this::refreshBanner;
     /** SPEC 0.22 pkt 4, image tiles by item id: what the shown picture belongs to (an image state), when a camera is due, fetches in flight. */
     private final Map<String,String> pictureKeys=new HashMap<>();private final Map<String,Long> pictureDue=new HashMap<>();private final Set<String> pictureFetching=new HashSet<>();
+    private final Map<String,Long> trendDue=new HashMap<>();
+    private void refreshTrends(){
+        if(!resumed||!live||spec==null||attachedTo==null||dashboard.nightVisible())return;
+        long now=System.currentTimeMillis(),end=SensorTrend.until(now);
+        Set<String> ids=dashboard.visibleTrends();
+        ids.removeIf(id->trendDue.getOrDefault(id,0L)>now);
+        if(ids.isEmpty())return;
+        final DashboardSpec requested=spec;
+        int generation=attachGeneration;
+        for(String id:ids)trendDue.put(id,now+60000);
+        try{
+            attachedTo.request(SensorTrend.request(ids,end),response->{
+                JSONObject result=response.optJSONObject("result");
+                Map<String,SensorTrend> parsed=new HashMap<>();
+                for(String id:ids)parsed.put(id,SensorTrend.parse(result==null?null:result.optJSONArray(id),end));
+                main.post(()->{
+                    if(isDestroyed()||generation!=attachGeneration||spec!=requested)return;
+                    for(String id:ids){
+                        dashboard.trend(id,parsed.get(id));
+                        // HA finalizes hourly statistics shortly after the hour.
+                        trendDue.put(id,result==null?now+15*60000:end+(now-end<6*60000?6*60000:SensorTrend.HOUR+6*60000));
+                    }
+                });
+            });
+        }catch(org.json.JSONException ignored){}
+    }
     private final Runnable tick=new Runnable(){public void run(){
         Date now=new Date();
         Locale language=I18n.locale();
@@ -167,6 +192,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             :TimeText.twelveHour(local.get(Calendar.HOUR_OF_DAY),local.get(Calendar.MINUTE),false,language); // the face fits the digits; no AM/PM, like Android's own clock
         dashboard.clock(time,weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
         applyScreensaver();
+        refreshTrends();
         refreshPictures(); // cameras are due by time, not by state
         if(resumed)main.postDelayed(this,1000);
     }};
@@ -249,11 +275,11 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(isDestroyed()){ // recreated between the channel's ok and this message: the new activity shows it, or finds it when it binds
             MainActivity next=current.get();
             if(next!=null&&next!=this&&!next.isDestroyed())next.onBanner(args);
-            else{banners.accept(args,android.os.SystemClock.elapsedRealtime());bannerPicture=null;bannerReceived=new java.text.SimpleDateFormat("HH:mm",I18n.locale()).format(new Date());}
+            else{banners.accept(args,android.os.SystemClock.elapsedRealtime());bannerPicture=null;bannerReceived=TimeText.timestamp(System.currentTimeMillis(),java.util.TimeZone.getDefault(),false);}
             return;
         }
         BannerModel.Banner b=banners.accept(args,android.os.SystemClock.elapsedRealtime());
-        bannerPicture=null;bannerReceived=new java.text.SimpleDateFormat("HH:mm",I18n.locale()).format(new Date());
+        bannerPicture=null;bannerReceived=TimeText.timestamp(System.currentTimeMillis(),java.util.TimeZone.getDefault(),false);
         onEvent("banner",(b.imageEntity==null?"":b.imageEntity+" ")+"duration_s="+(b.expiresAt-b.receivedAt)/1000+(b.wake?"":" no_wake")+(b.blink?" blink":"")+(b.sound?" sound":""));
         if(b.sound)beep(); // once, on arrival, even if the banner waits behind the night clock (pkt 3.5)
         if(b.imageEntity!=null)fetchBannerPicture(b);
@@ -277,6 +303,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             try{bitmap=HeliosService.fetchPicture(conn,BannerModel.imagePath(b.imageEntity),640);}catch(Exception e){failure=e.getMessage();}
             final android.graphics.Bitmap result=bitmap;final String why=failure;
             main.post(()->{
+                if(isDestroyed()||bannerWindow==null)return;
                 BannerModel.Banner current=banners.current(android.os.SystemClock.elapsedRealtime());
                 if(current==null||current.id!=b.id){if(result==null)onEvent("banner_picture","failed "+b.imageEntity+" "+why);return;} // a newer banner took the slot
                 if(result==null){onEvent("banner_picture","failed "+b.imageEntity+" "+why);bannerWindow.dropPicture(b.id);return;} // the banner stays, text only
@@ -292,7 +319,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(spec==null||!resumed||config==null||dashboard.nightVisible())return;
         long now=android.os.SystemClock.elapsedRealtime();
         for(DashboardSpec.Item i:spec.allItems()){
-            if(!"image".equals(i.type)||pictureFetching.contains(i.id))continue;
+            if(!"image".equals(i.type)||pictureFetching.contains(i.id)||!dashboard.showing(i))continue;
             if(i.refresh>0){
                 Long due=pictureDue.get(i.id);if(due!=null&&now<due)continue;
                 pictureDue.put(i.id,now+i.refresh*1000L);fetchTilePicture(i);
@@ -314,7 +341,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
                 pictureFetching.remove(item.id);
                 if(spec==null||isDestroyed())return;
                 DashboardSpec.Item now=null;for(DashboardSpec.Item i:spec.allItems())if(i.id.equals(item.id))now=i;
-                if(now==null||!"image".equals(now.type)||!item.entity.equals(now.entity))return; // the document changed under the fetch: not this tile's picture any more
+                if(now==null||!"image".equals(now.type)||!item.entity.equals(now.entity)||config==null||!conn.optString("url").equals(config.optString("url"))||!conn.optString("token").equals(config.optString("token")))return; // the document changed under the fetch: not this tile's picture any more
                 if(result==null)onEvent("tile_picture","failed "+item.entity+" "+why);
                 dashboard.picture(item.id,result);
             });
@@ -365,6 +392,10 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(ToolsBridge.pendingOpId(this)!=null)main.postDelayed(toolsPoll,3000);
         navigation=new NavigationMenu(this,()->config,()->service!=null&&service.updater().busy(),new NavigationMenu.Actions(){
             public void talk(){manualTalk();}
+            public boolean voiceEnabled(){return MainActivity.this.voiceEnabled();}
+            public void toggleVoice(){setVoiceEnabled(!voiceEnabled());}
+            public String bluetoothLabel(){return MainActivity.this.bluetoothLabel();}
+            public void bluetoothSettings(){MainActivity.this.bluetoothSettings();}
             public void cancel(){if(voice!=null)voice.cancel();}
             public void pair(){onboarding(false);}
             public void device(){deviceDialog();}
@@ -401,11 +432,12 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(overlay.isOpen()){overlay.closePanel();return;}
         super.onBackPressed();
     }
-    @Override public void onResume(){super.onResume();resumed=true;
+    @Override public void onResume(){super.onResume();resumed=true;if(service!=null)service.checkBluetooth();
         // the reading from before we went away says nothing about the room we came back to
         screensaver.forget();
         if(sensors!=null&&lightSensor!=null)sensors.registerListener(light,lightSensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
-        tick.run();refreshBanner();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
+        if(service!=null)service.checkBluetooth();
+        tick.run();refreshBanner();attachHa();if(pendingVoice){pendingVoice=false;startVoice();}else startWake();askBluetoothPermission();dashboard.post(()->onEvent("dashboard_visible","width="+dashboard.getWidth()+" height="+dashboard.getHeight()+" free_mb="+getFilesDir().getUsableSpace()/1048576+" log_kb="+new java.io.File(getFilesDir(),"assist-events.jsonl").length()/1024));}
     @Override public void onPause(){resumed=false;updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
         if(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type)))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null)sensors.unregisterListener(light);
@@ -413,24 +445,100 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         screensaver.forget();dashboard.night(false);restoreBrightness();
         refreshBanner(); // hides the window, keeps its end (and the end of its blink) armed; back on resume if its time has not run out
         detachHa();stopWake();main.removeCallbacks(tick);if(voice!=null)voice.cancel();super.onPause();}
-    @Override public void onDestroy(){main.removeCallbacks(toolsPoll);main.removeCallbacks(bannerTick);if(bannerWindow!=null)bannerWindow.hide();if(service!=null){service.setBannerSink(null);service.alertBlink(false);} // nobody left to end a blinkif(navigation!=null)navigation.close();closePanel();closeOnboarding();if(library!=null)library.close();
+    @Override public void onDestroy(){main.removeCallbacks(toolsPoll);main.removeCallbacks(bannerTick);if(bannerWindow!=null)bannerWindow.hide();if(service!=null){service.setBannerSink(null);service.alertBlink(false);} // nobody left to end a blink
+        if(navigation!=null)navigation.close();closePanel();closeOnboarding();if(library!=null)library.close();
         // the service outlives this activity: a listener left behind holds the old view and its bitmaps
-        if(service!=null){service.setMusicListener(null);service.setAppearanceListener(null);}detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();bannerPictures.shutdownNow();tilePictures.shutdownNow();diagnostics.shutdown();super.onDestroy();}
+        if(service!=null){
+            service.setMusicListener(null);service.setAppearanceListener(null);service.setDiagnostics(null);
+            service.setBluetoothListener(null);service.setOnDeviceLost(null);service.setOnDeviceChanged(null);
+            service.setOnConnectionChanged(null);service.setOnAuthInvalid(null);service.setOnChannelIssue(null);service.setOnStatus(null);
+        }
+        detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();bannerPictures.shutdownNow();tilePictures.shutdownNow();diagnostics.shutdown();super.onDestroy();}
+    private boolean voiceEnabled(){
+        return getSharedPreferences("helios",MODE_PRIVATE).getBoolean("voice_enabled",true);
+    }
+    private void setVoiceEnabled(boolean on){
+        getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("voice_enabled",on).apply();
+        dashboard.setMessage("");
+        if(!on){
+            stopWake();pendingVoice=false;
+            if(voice!=null&&busy)voice.cancel();
+            if(service!=null)service.setVoiceState("idle");
+        }else if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestMicrophone(2);
+        }else startWake();
+    }
     private void manualTalk(){
+        if(!voiceEnabled()){Toast.makeText(this,I18n.t("Mikrofon Heliosa: wyłączony"),Toast.LENGTH_SHORT).show();return;}
         if(config==null||config.optBoolean("auth_invalid",false)){connect();return;}
         if(busy){if(recording)voice.finishSpeech();else voice.cancel();return;}
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;}
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestMicrophone(1);return;}
         startVoice();
     }
-    /** SPEC 0.23 pkt 3.1: asked only once the microphone is settled - Android drops a second request made while one is open. Called at bind and again when the microphone is granted. */
+    // Android drops a second request if a permission dialog is already open.
+    private boolean permissionPending;
+    private void requestMicrophone(int request){
+        if(permissionPending||!resumed)return;
+        android.content.SharedPreferences prefs=getSharedPreferences("helios",MODE_PRIVATE);
+        if(prefs.getBoolean("microphone_requested",false)&&!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)){
+            openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            return;
+        }
+        prefs.edit().putBoolean("microphone_requested",true).apply();
+        permissionPending=true;
+        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},request);
+    }
     private void askBluetoothPermission(){
-        if(service!=null&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED&&service.bluetoothNeedsPermission())requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION},3);
+        if(!resumed||isDestroyed()||permissionPending||busy||pendingVoice||service==null||!"permission".equals(service.bluetoothState()))return;
+        if(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED){service.checkBluetooth();return;}
+        android.content.SharedPreferences prefs=getSharedPreferences("helios",MODE_PRIVATE);
+        if(prefs.getBoolean("bluetooth_requested",false))return;
+        prefs.edit().putBoolean("bluetooth_requested",true).apply();
+        permissionPending=true;
+        requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION},3);
+    }
+    private String bluetoothLabel(){
+        switch(service==null?"waiting":service.bluetoothState()){
+            case "permission":return I18n.t("Bluetooth · nadaj uprawnienie");
+            case "location_off":return I18n.t("Bluetooth · włącz lokalizację");
+            case "radio_off":return I18n.t("Bluetooth · włącz radio");
+            case "scanning":return I18n.t("Bluetooth · skanowanie");
+            case "busy":return I18n.t("Bluetooth · połączenie");
+            case "retrying":return I18n.t("Bluetooth · ponawianie");
+            case "unsupported":return I18n.t("Bluetooth · brak obsługi BLE");
+            case "disabled":return I18n.t("Bluetooth · wyłączony w HA");
+            default:return I18n.t("Bluetooth · oczekiwanie na HA");
+        }
+    }
+    private void bluetoothSettings(){
+        switch(service==null?"waiting":service.bluetoothState()){
+            case "permission":
+                if(shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)){
+                    getSharedPreferences("helios",MODE_PRIVATE).edit().remove("bluetooth_requested").apply();
+                    askBluetoothPermission();
+                }else openSettings(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                break;
+            case "location_off":openSettings(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS);break;
+            case "radio_off":openSettings(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS);break;
+            default:if(service!=null)service.checkBluetooth();toast(bluetoothLabel());
+        }
+    }
+    private void openSettings(String action){
+        Intent intent=new Intent(action);
+        if(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS.equals(action))
+            intent.setData(android.net.Uri.parse("package:"+getPackageName()));
+        try{startActivity(intent);}
+        catch(android.content.ActivityNotFoundException|SecurityException e){toast(I18n.t("Nie można otworzyć ustawień Androida"));}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
-        if(request==3){if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED&&service!=null)service.bluetoothPermissionGranted();return;} // Bluetooth proxy: refused = the clock simply does not scan
-        if(grants.length>0&&grants[0]==PackageManager.PERMISSION_GRANTED){if(request==1){if(resumed)startVoice();else pendingVoice=true;}else startWake();askBluetoothPermission();}
-        else dashboard.setMessage(I18n.t("Zezwól na mikrofon, aby rozmawiać."));
+        if(request!=1&&request!=2&&request!=3)return;
+        permissionPending=false;
+        if(request==3){if(service!=null)service.checkBluetooth();return;}
+        if(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)setVoiceEnabled(false);
+        else if(request==1){if(resumed)startVoice();else pendingVoice=true;}
+        else startWake();
+        askBluetoothPermission();
     }
     private static JSONObject get(String url,String token) throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(8000);c.setReadTimeout(8000);c.setInstanceFollowRedirects(false);
@@ -541,7 +649,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             if(launch==null){Toast.makeText(this,I18n.t("Spotify nie jest zainstalowany"),Toast.LENGTH_SHORT).show();return;}
             startActivity(launch);return;
         }
-        if(panel==ActionPolicy.Panel.ASSISTANT){wakePanel();startVoice();return;}
+        if(panel==ActionPolicy.Panel.ASSISTANT){wakePanel();manualTalk();return;}
         if(panel==ActionPolicy.Panel.MUSIC_LIBRARY){openMusicLibrary();return;} // library and remote control depend on MA, not on HA
         if(panel==ActionPolicy.Panel.ALERTS){alertsDrawer(item);return;} // offline the list still opens: every row then says it has no data
         if(!live||ha()==null){Toast.makeText(this,I18n.t("Brak połączenia z Home Assistant"),Toast.LENGTH_SHORT).show();return;}
@@ -632,7 +740,11 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         });}catch(org.json.JSONException ignored){}
     }
     private void openMusicLibrary(){
-        if(service==null||!service.musicConfigured()){Toast.makeText(this,I18n.t("Music Assistant nie jest skonfigurowany (Odśwież parowanie)"),Toast.LENGTH_LONG).show();return;}
+        if(service==null){toast(I18n.t("Usługa Heliosa jeszcze nie działa"));return;}
+        if(!service.musicConfigured()){Toast.makeText(this,I18n.t("Ustaw adres i token Music Assistant w opcjach Heliosa w HA."),Toast.LENGTH_LONG).show();return;}
+        if(service.ma()==null||!service.ma().connected()){
+            Toast.makeText(this,service.musicConnectionStatus(),Toast.LENGTH_LONG).show();return;
+        }
         closePanel();dashboard.musicOverlay().closePanel();
         library=new MusicLibraryDialog(this,service);library.show();
     }
@@ -749,19 +861,17 @@ public final class MainActivity extends Activity implements AssistClient.Listene
 
     // --- voice ---
     private void startVoice(){
-        if(busy||config==null||!resumed)return;busy=true;stopWake();recording=false;
+        if(!voiceEnabled()||busy||config==null||!resumed||checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return;busy=true;stopWake();recording=false;
         voice=new AssistClient(this,config,()->service==null?null:service.deviceId(),this);
         final AssistClient current=voice;
         audio.execute(()->{try{current.run();}finally{main.post(()->{busy=false;recording=false;if(isDestroyed())return;main.postDelayed(this::startWake,1000);});}});
     }
     private void stopWake(){if(wakeListener!=null){wakeListener.stop();wakeListener=null;}}
     private void startWake(){
-        if(!resumed||isDestroyed()||busy||config==null||config.optBoolean("auth_invalid",false)||wakeListener!=null)return; // SPEC 0.10 pkt 8.2: no socket to HA at all while the token is refused - the assist pipeline included
+        if(!voiceEnabled()||!resumed||isDestroyed()||busy||config==null||config.optBoolean("auth_invalid",false)||wakeListener!=null)return; // SPEC 0.10 pkt 8.2: no socket to HA at all while the token is refused - the assist pipeline included
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
-            dashboard.setMessage(I18n.t("Mikrofon wymaga zgody. Przytrzymaj HELIOS → Rozmowa."));
             if(!getSharedPreferences("helios",MODE_PRIVATE).getBoolean("microphone_requested",false)){
-                getSharedPreferences("helios",MODE_PRIVATE).edit().putBoolean("microphone_requested",true).apply();
-                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},2);
+                requestMicrophone(2);
             }
             return;
         }
@@ -1159,6 +1269,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     @Override public void onState(String text){main.post(()->{if(!isDestroyed())dashboard.setMessage(text);});}
     @Override public void onEvent(String event,String detail){
         main.post(()->{
+            if(isDestroyed())return;
             if(event.equals("microphone_started")){recording=true;}
             if(event.equals("microphone_released")){recording=false;}
             String state=voiceState(event);if(state!=null&&service!=null)service.setVoiceState(state);

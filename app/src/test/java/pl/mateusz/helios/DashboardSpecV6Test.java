@@ -15,6 +15,22 @@ public class DashboardSpecV6Test {
         JSONArray a=new JSONArray();for(JSONObject i:items)a.put(i);
         JSONObject p=new JSONObject().put("id",id).put("items",a);if(title!=null)p.put("title",title);return p;
     }
+    @Test public void tileDisplayKeepsIntentAndRejectsUnsupportedSeries() throws Exception {
+        JSONObject light=tile("lamp","light.example",1,1).put("display","icon");
+        JSONObject chart=tile("chart","sensor.outdoor",2,1).put("display","trend");
+        JSONObject doc=new JSONObject().put("version",6).put("pages",new JSONArray().put(page("main",null,light,chart)));
+        DashboardSpec parsed=DashboardSpec.parse(doc);
+        assertEquals("icon",parsed.item("lamp").display);
+        assertTrue(parsed.item("lamp").interactive());
+        assertEquals("trend",parsed.item("chart").display);
+        chart.put("attribute","other");
+        assertThrows(IllegalArgumentException.class,()->DashboardSpec.parse(doc));
+        chart.remove("attribute");
+        light.put("display","trend");
+        assertThrows(IllegalArgumentException.class,()->DashboardSpec.parse(doc));
+        light.put("display","unknown");
+        assertThrows(IllegalArgumentException.class,()->DashboardSpec.parse(doc));
+    }
     static JSONObject example() throws Exception {
         JSONObject main=page("main","Dom",
             item("clock","clock",1,1,2,2).put("title","Dom"),

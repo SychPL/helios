@@ -10,6 +10,7 @@
     <!-- SPEC 0.23: Bluetooth proxy for Home Assistant. Android 10 ties BLE scanning to the location permission. -->
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <application android:name=".HeliosApp" android:label="Helios" android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar" android:icon="@drawable/ic_helios">
         <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape">

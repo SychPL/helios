@@ -57,6 +57,7 @@ final class DashboardSpec {
         String loadEntity,batteryEntity;
         /** Read-only day plan sources; todo is optional. */
         String calendarEntity,todoEntity;
+        String display; // tile: icon or trend, absent for the usual state and label
         int refresh; // image: seconds between camera pictures; 0 for an image entity, whose state changes with each shot
         /** alerts (SPEC 0.20): the warnings in config order, and the card shown in their place while none applies (null = none). */
         List<Source> sources=Collections.emptyList();Item empty;
@@ -226,6 +227,13 @@ final class DashboardSpec {
         }
         List<Entry> entries=allowed.contains("entries")?entries(o):Collections.emptyList();
         Item out=new Item(id,type,column,row,width,height,title,icon,entity,temperatureEntity,attribute,action,visibleEntity,visibleState,confirm,confirmText,covers,forecastEntity,forecastWhenEntity,forecastWhenState,offEntity,ownIcon,entries);
+        if(o.has("display")){
+            out.display=string(o,"display",true,12);
+            if(!"icon".equals(out.display)&&!"trend".equals(out.display))
+                throw new IllegalArgumentException(I18n.t("Nieznany sposób wyświetlania kafelka"));
+            if("trend".equals(out.display)&&(!entity.startsWith("sensor.")||attribute!=null))
+                throw new IllegalArgumentException(I18n.t("Wykres wymaga stanu encji sensor bez atrybutu"));
+        }
         if(allowed.contains("load_entity")){
             out.loadEntity=string(o,"load_entity",true,128);
             if(!out.loadEntity.matches("sensor\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("load_entity wymaga encji sensor"));

@@ -66,8 +66,8 @@ final class CardBodies {
         if(age<60_000)return I18n.t("teraz");
         if(age<3_600_000)return age/60_000+" "+I18n.t("min temu");
         java.text.SimpleDateFormat day=new java.text.SimpleDateFormat("yyyyMMdd",Locale.ROOT);day.setTimeZone(zone);
-        java.text.SimpleDateFormat out=new java.text.SimpleDateFormat(day.format(new Date(at)).equals(day.format(new Date(now)))?"HH:mm":"d.MM HH:mm",Locale.ROOT);out.setTimeZone(zone);
-        return out.format(new Date(at));
+        boolean today=day.format(new Date(at)).equals(day.format(new Date(now)));
+        return TimeText.timestamp(at,zone,!today);
     }
     static long nextMidnight(long now,java.util.TimeZone zone){
         return java.time.Instant.ofEpochMilli(now).atZone(zone.toZoneId()).toLocalDate().plusDays(1).atStartOfDay(zone.toZoneId()).toInstant().toEpochMilli();
@@ -84,7 +84,7 @@ final class CardBodies {
     static final Map<String,Body> FOR;
     static {
         LinkedHashMap<String,Body> m=new LinkedHashMap<>();
-        m.put("clock",(item,states,live,env)->new CardContent(env.time(),env.date(),env.weekday(),null,null,env.time()+", "+env.weekday()+", "+env.date(),false,0));
+        m.put("clock",(item,states,live,env)->new CardContent(env.time(),item.width>=3&&item.height>=2?env.weekday()+" · "+env.date():env.date(),env.weekday(),null,null,env.time()+", "+env.weekday()+", "+env.date(),false,0));
         m.put("weather",CardBodies::weather);
         m.put("entity",(item,states,live,env)->{
             EntityStates.Entity e=states.get(item.entity);

@@ -17,7 +17,7 @@ public class HeliosDeviceClientTest {
     private final BlockingQueue<String> issues=new LinkedBlockingQueue<>();
     private final BlockingQueue<String> connections=new LinkedBlockingQueue<>();
     private volatile CountDownLatch hold;
-    private static Telemetry snapshot(int volume){return new Telemetry("0.7.0",8,"idle",true,null,false,null,"22.127",volume,5,"none",42);}
+    private static Telemetry snapshot(int volume){return new Telemetry("0.7.0",8,"idle",true,null,false,null,"22.127",volume,5,"none",42,"waiting",null);}
     private HeliosDeviceClient client() throws Exception {
         server=new HaDashboardClientTest.Server();server.start();assertTrue(server.ready.await(5,TimeUnit.SECONDS));
         ha=new HaDashboardClient(new JSONObject().put("url","http://127.0.0.1:"+server.getPort()).put("token","t"),null);
@@ -51,6 +51,7 @@ public class HeliosDeviceClientTest {
             assertEquals("[\"lamp\",\"volume\",\"music\"]",connect.getJSONArray("capabilities").toString());assertFalse(connect.has("pairing_code"));
             assertEquals("dev1/bedroom",devices.poll(5,TimeUnit.SECONDS));assertEquals("dev1",client.deviceId());
             JSONObject state=device("helios/state").getJSONObject("state");
+            assertEquals("waiting",state.getString("bluetooth_state"));
             assertEquals(40,state.getInt("volume_percent"));assertTrue(state.isNull("charging"));assertFalse(state.getBoolean("led_on"));assertEquals(5,state.getLong("uptime_seconds"));
             server.client.close(1001,"drop");
             assertEquals("null/null",devices.poll(5,TimeUnit.SECONDS));assertNull(client.deviceId());assertFalse(client.active());

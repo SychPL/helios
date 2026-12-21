@@ -33,7 +33,7 @@ public class ConnectionControllerTest {
         JSONObject ma=new JSONObject().put("url","http://ma:8095").put("token","m").put("sendspin_url","ws://ma:8927/sendspin");
         final int g=c.generation(); // one session, one number: every event and the auth_invalid below carry the same generation
         c.applyConnection(new JSONObject().put("pipeline","p1").put("music_assistant",ma),g);
-        assertEquals(Arrays.asList("probe:http://ma:8095","save","music"),log);log.clear();
+        assertEquals(Arrays.asList("save","music"),log);log.clear();
         c.applyConnection(new JSONObject().put("pipeline","p1"),g);assertTrue("absent key = nothing",log.isEmpty());
         c.applyConnection(new JSONObject().put("pipeline","p1").put("diagnostics_url","http://pc:8757/x/events"),g);
         assertEquals("diagnostics change saves without restarts",Arrays.asList("save"),log);log.clear();
@@ -54,6 +54,20 @@ public class ConnectionControllerTest {
         c.applyConnection(new JSONObject().put("pipeline","p3"),live);log.clear();
         assertEquals("after a connection event the same session may still report auth_invalid",ConnectionController.SAVED,c.markAuthInvalid(live));
         assertEquals(Arrays.asList("save","stop"),log);assertTrue(stored.getBoolean("auth_invalid"));assertEquals(live+1,c.generation());
+    }
+    @Test public void manualMusicDoesNotNeedASecondLoginAtFirstSetup() throws Exception {
+        ConnectionController c=controller(new JSONObject().put("pipeline","p1").put("token","ha"));
+        probeError="network unavailable";
+        JSONObject music=new JSONObject().put("manual",true).put("url","http://music:8095")
+                .put("token","manual-key").put("sendspin_url","ws://music:8927/sendspin");
+        c.applyConnection(new JSONObject().put("pipeline",JSONObject.NULL).put("music_assistant",music),c.generation());
+        assertEquals(Arrays.asList("save","music"),log);
+        assertEquals("manual-key",stored.getJSONObject("music_assistant").getString("token"));
+        assertEquals("ha",stored.getString("token"));
+        assertEquals("p1",stored.getString("pipeline"));
+        assertNull(ConnectionMerge.validMusic(new JSONObject(music.toString()).put("token",JSONObject.NULL)));
+        assertNull(ConnectionMerge.validMusic(new JSONObject(music.toString()).put("url","http://name:password@other")));
+        assertNull(ConnectionMerge.validMusic(new JSONObject(music.toString()).put("sendspin_url","ws://")));
     }
     @Test public void authInvalidIsPersistedOrReportedAsUnsaved() throws Exception {
         JSONObject base=new JSONObject().put("url","http://ha:8123").put("token","t").put("pipeline","p1").put("protocol",2);
