@@ -161,7 +161,11 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         Date now=new Date();
         Locale language=I18n.locale();
         String weekday=new SimpleDateFormat("EEEE",language).format(now),date=new SimpleDateFormat("d MMMM",language).format(now);
-        dashboard.clock(new SimpleDateFormat("HH:mm",Locale.ROOT).format(now),weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
+        TimeText.use24Hour(android.text.format.DateFormat.is24HourFormat(MainActivity.this)); // cheap: Settings.System is cached in-process
+        Calendar local=Calendar.getInstance();local.setTime(now);
+        String time=TimeText.is24Hour()?new SimpleDateFormat("HH:mm",Locale.ROOT).format(now)
+            :TimeText.twelveHour(local.get(Calendar.HOUR_OF_DAY),local.get(Calendar.MINUTE),false,language); // the face fits the digits; no AM/PM, like Android's own clock
+        dashboard.clock(time,weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
         applyScreensaver();
         refreshPictures(); // cameras are due by time, not by state
         if(resumed)main.postDelayed(this,1000);
