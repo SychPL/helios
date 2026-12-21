@@ -57,6 +57,8 @@ final class DashboardSpec {
         String loadEntity,batteryEntity;
         /** Read-only day plan sources; todo is optional. */
         String calendarEntity,todoEntity;
+        String display; // tile: icon or trend, absent for the usual state and label
+        int refresh; // image: seconds between camera pictures; 0 for an image entity, whose state changes with each shot
         /** alerts (SPEC 0.20): the warnings in config order, and the card shown in their place while none applies (null = none). */
         List<Source> sources=Collections.emptyList();Item empty;
         final int column,row,width,height;
@@ -79,7 +81,8 @@ final class DashboardSpec {
         }
         /** The whole tile swaps to tomorrow when the mode entity is live and equals the configured state (SPEC 0.9 pkt 7.2). */
         boolean forecast(){return forecastEntity!=null;}
-        boolean interactive(){return action!=null;}
+        boolean camera(){return "image".equals(type)&&entity!=null&&entity.startsWith("camera.");}
+        boolean interactive(){return action!=null||camera();}
         boolean conditional(){return visibleEntity!=null;}
         /** Visibility is decided only from a live state; unknown, unavailable and missing never satisfy the condition. */
         boolean visible(EntityStates.Entity state){
@@ -225,10 +228,23 @@ final class DashboardSpec {
         }
         List<Entry> entries=allowed.contains("entries")?entries(o):Collections.emptyList();
         Item out=new Item(id,type,column,row,width,height,title,icon,entity,temperatureEntity,attribute,action,visibleEntity,visibleState,confirm,confirmText,covers,forecastEntity,forecastWhenEntity,forecastWhenState,offEntity,ownIcon,entries);
+        if(o.has("display")){
+            out.display=string(o,"display",true,12);
+            if(!"icon".equals(out.display)&&!"trend".equals(out.display))
+                throw new IllegalArgumentException(I18n.t("Nieznany sposób wyświetlania kafelka"));
+            if("trend".equals(out.display)&&(!entity.startsWith("sensor.")||attribute!=null))
+                throw new IllegalArgumentException(I18n.t("Wykres wymaga stanu encji sensor bez atrybutu"));
+        }
         if(allowed.contains("load_entity")){
             out.loadEntity=string(o,"load_entity",true,128);
             if(!out.loadEntity.matches("sensor\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("load_entity wymaga encji sensor"));
             if(o.has("battery_entity")){out.batteryEntity=string(o,"battery_entity",true,128);if(!out.batteryEntity.matches("sensor\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("battery_entity wymaga encji sensor"));}
+        }
+        if(type.equals("image")){ // SPEC 0.22 pkt 4, the same messages as the editor in ha-helios
+            if(!entity.matches("(image|camera)\\.[a-z0-9_]+"))throw new IllegalArgumentException(I18n.t("Element ")+id+I18n.t(" wymaga encji z domeny ")+"image"+I18n.t(" albo ")+"camera");
+            boolean camera=entity.startsWith("camera.");
+            if(o.has("refresh")&&!camera)throw new IllegalArgumentException(I18n.t("refresh tylko dla encji camera"));
+            out.refresh=camera?(o.has("refresh")?integer(o,"refresh",5,3600):10):0;
         }
         if(allowed.contains("calendar_entity")){
             out.calendarEntity=string(o,"calendar_entity",true,128);

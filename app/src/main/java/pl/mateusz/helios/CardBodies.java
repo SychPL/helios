@@ -8,7 +8,9 @@ final class CardBodies {
     interface Env {String time();String weekday();String date();String musicInfo();long now();
         /** Tomorrow from HA's daily forecast feed, or null while the clock has none. */
         default Tomorrow tomorrow(){return null;}
-        default DayPlan dayPlan(String id){return null;}}
+        default DayPlan dayPlan(String id){return null;}
+        /** SPEC 0.22: the last picture of this image tile could not be loaded. */
+        default boolean pictureFailed(String id){return false;}}
     /** The right half of a wide tile: the same shape as the left one - an icon, a big value and a small line under it. */
     static final class Side {
         final String icon,value,detail;
@@ -40,12 +42,49 @@ final class CardBodies {
         }
     }
     interface Body {CardContent render(DashboardSpec.Item item,Map<String,EntityStates.Entity> states,boolean live,Env env);}
+
+    /**
+     * SPEC 0.22 pkt 4: the picture is the tile; the line is the age of the shot from an image entity's state (a timestamp),
+     * "Brak danych" when the entity is unknown or its last picture failed to load. A camera has no time of shot.
+     */
+    static CardContent image(DashboardSpec.Item item,Map<String,EntityStates.Entity> states,boolean live,Env env){
+        EntityStates.Entity e=states.get(item.entity);
+        boolean known=e!=null&&e.known()&&!env.pictureFailed(item.id);
+        long now=env.now();
+        String when=!known?I18n.t("Brak danych"):item.entity.startsWith("image.")?shotAge(e.state,now,java.util.TimeZone.getDefault()):"";
+        long ageMs=known&&item.entity.startsWith("image.")?now-shotMillis(e.state,java.util.TimeZone.getDefault()):-1;
+        // "N min temu" moves every minute; a clock time turns into a date at midnight
+        long expiresAt=ageMs<0?0:ageMs<3_600_000?now+60_000-ageMs%60_000:nextMidnight(now,java.util.TimeZone.getDefault());
+        String label=defaultLabel(item);
+        String icon=known?null:item.entity.startsWith("camera.")?"mdi:cctv":"mdi:image"; // no data: an icon says what the tile is for
+        return new CardContent("",when,"",null,icon,(label.isEmpty()?I18n.t("Obraz"):label)+(when.isEmpty()?"":": "+when)+(live?"":I18n.t(", dane nieaktualne")),false,expiresAt);
+    }
+    /** "teraz", "N min temu" within the hour, the time today, the date and time before that; "" for a state that is no time. */
+    static String shotAge(String state,long now,java.util.TimeZone zone){
+        long at=shotMillis(state,zone);if(at<0)return "";
+        long age=Math.max(0,now-at);
+        if(age<60_000)return I18n.t("teraz");
+        if(age<3_600_000)return age/60_000+" "+I18n.t("min temu");
+        java.text.SimpleDateFormat day=new java.text.SimpleDateFormat("yyyyMMdd",Locale.ROOT);day.setTimeZone(zone);
+        boolean today=day.format(new Date(at)).equals(day.format(new Date(now)));
+        return TimeText.timestamp(at,zone,!today);
+    }
+    static long nextMidnight(long now,java.util.TimeZone zone){
+        return java.time.Instant.ofEpochMilli(now).atZone(zone.toZoneId()).toLocalDate().plusDays(1).atStartOfDay(zone.toZoneId()).toInstant().toEpochMilli();
+    }
+    /** An ISO timestamp from HA: with an offset as written, without one (Frigate) in the clock's zone; -1 when it is not one. */
+    static long shotMillis(String state,java.util.TimeZone zone){
+        if(state==null)return -1;
+        try{return java.time.OffsetDateTime.parse(state).toInstant().toEpochMilli();}catch(RuntimeException ignored){}
+        try{return java.time.LocalDateTime.parse(state).atZone(zone.toZoneId()).toInstant().toEpochMilli();}catch(RuntimeException ignored){}
+        return -1;
+    }
     private CardBodies(){}
 
     static final Map<String,Body> FOR;
     static {
         LinkedHashMap<String,Body> m=new LinkedHashMap<>();
-        m.put("clock",(item,states,live,env)->new CardContent(env.time(),env.date(),env.weekday(),null,null,env.time()+", "+env.weekday()+", "+env.date(),false,0));
+        m.put("clock",(item,states,live,env)->new CardContent(env.time(),item.width>=3&&item.height>=2?env.weekday()+" · "+env.date():env.date(),env.weekday(),null,null,env.time()+", "+env.weekday()+", "+env.date(),false,0));
         m.put("weather",CardBodies::weather);
         m.put("entity",(item,states,live,env)->{
             EntityStates.Entity e=states.get(item.entity);
@@ -77,6 +116,7 @@ final class CardBodies {
         });
         m.put("tile",CardBodies::tile);
         m.put("entities",CardBodies::entities);
+        m.put("image",CardBodies::image);
         m.put("day_plan",CardBodies::dayPlan);
         m.put("alerts",(item,states,live,env)->{ // the tile draws itself from AlertsModel; this keeps value and description for the shared paths
             AlertsModel a=new AlertsModel(item.sources,states,live);

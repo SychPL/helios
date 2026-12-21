@@ -54,9 +54,12 @@ final class ConnectionController {
         JSONObject current=store.current();if(current==null||gen!=generation())return;
         JSONObject merged=ConnectionMerge.apply(current,event);if(merged==null)return;
         JSONObject music=merged.optJSONObject("music_assistant"),before=current.optJSONObject("music_assistant");
-        if(music!=null&&(before==null||!before.toString().equals(music.toString()))){
+        // The normal client already authenticates and reconnects. A temporary outage on first
+        // setup must not discard the only credentials and leave the library unconfigured.
+        // Probe a replacement only when a previous configuration can actually be preserved.
+        if(music!=null&&before!=null&&!before.toString().equals(music.toString())){
             String error=probe.music(music.optString("url"),music.optString("token"));
-            if(error!=null){transports.issue(I18n.t("Muzyka: ")+error);try{if(before==null)merged.remove("music_assistant");else merged.put("music_assistant",before);}catch(Exception ignored){}}
+            if(error!=null){transports.issue(I18n.t("Muzyka: ")+error);try{merged.put("music_assistant",before);}catch(Exception ignored){}}
         }
         if(merged.toString().equals(current.toString()))return;
         boolean restartHa=ConnectionMerge.haRestart(current,merged),restartMa=ConnectionMerge.maRestart(current,merged);

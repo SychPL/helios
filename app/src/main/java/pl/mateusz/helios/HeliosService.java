@@ -25,10 +25,11 @@ public final class HeliosService extends Service {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService network=Executors.newSingleThreadExecutor();
     private final long startedAt=SystemClock.elapsedRealtime();
-    private JSONObject connection;
+    private volatile JSONObject connection;
     private String installationId;
     private HaDashboardClient ha;
     private HeliosDeviceClient device;
+    private BluetoothProxy bluetooth; // SPEC 0.23: one per service; its connections belong to the current channel
     private DockController dock;
     private DeviceVolume volume;
     private volatile String voiceState="idle",deviceId;
@@ -42,6 +43,8 @@ public final class HeliosService extends Service {
         }
     }
     private MusicAssistantClient ma;
+    private DirectAudio direct;
+    private static final java.util.List<String> DIRECT_COMMANDS=java.util.Collections.unmodifiableList(java.util.Arrays.asList("play","pause","stop"));
     private SendspinClient sendspin;
     /** How loud the music stays while the assistant is talking (SPEC 0.11 pkt 4, adjusted by ear 2026-09-21). */
     static final float DUCK_GAIN=.07f;
@@ -105,6 +108,7 @@ public final class HeliosService extends Service {
         });dock.start();
         volume=new DeviceVolume(this,v->publish());volume.addListener(v->{if(!settingVolume)reportPlayerState();});volume.start();
         audioManager=(AudioManager)getSystemService(Context.AUDIO_SERVICE);
+        direct=new DirectAudio(main,audioManager,()->{publishMusic();publish();});
         String saved=getSharedPreferences("helios",MODE_PRIVATE).getString("connection",null);
         if(saved!=null)try{connection=new JSONObject(saved);}catch(Exception ignored){}
         String cachedAppearance=getSharedPreferences("helios",MODE_PRIVATE).getString("appearance",null);
@@ -117,7 +121,19 @@ public final class HeliosService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){return START_STICKY;}
     @Override public IBinder onBind(Intent intent){return binder;}
-    @Override public void onDestroy(){stopHa();stopMusic();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    /** Last scanner status for the menu and the HA diagnostic sensor. */
+    String bluetoothState(){return bluetooth==null?"waiting":bluetooth.state();}
+    private Runnable bluetoothListener;
+    void setBluetoothListener(Runnable listener){bluetoothListener=listener;}
+    private BluetoothProxy bluetooth(){
+        if(bluetooth==null)bluetooth=new BluetoothProxy(this,(event,detail)->{
+            diag(event,detail);
+            main.post(()->{publish();if(bluetoothListener!=null)bluetoothListener.run();});
+        });
+        return bluetooth;
+    }
+    void checkBluetooth(){if(bluetooth!=null)bluetooth.permissionChanged();}
 
     JSONObject connection(){return connection;}
     HaDashboardClient ha(){return ha;}
@@ -127,7 +143,7 @@ public final class HeliosService extends Service {
     /** HA registry device id of this clock, null until the device channel is connected. */
     String deviceId(){return deviceId;}
     boolean devicePaired(){return device!=null&&device.active();}
-    void setVoiceState(String state){if(!state.equals(voiceState)){voiceState=state;publish();if(state.equals("listening"))blinkLamp();}}
+    void setVoiceState(String state){if(!state.equals(voiceState)){voiceState=state;main.post(()->direct.voice(voiceActive()));publish();if(state.equals("listening"))blinkLamp();}}
     /**
      * The room's light level, as the clock's own sensor reports it. The sensor is on-change, so this is called
      * only when the room actually changes; publishing is guarded by the telemetry fingerprint anyway.
@@ -147,6 +163,10 @@ public final class HeliosService extends Service {
     }
     /** SPEC 0.20 pkt 4b: the dashboard says whether an important warning is active; the lamp blinks while it is. */
     void alertBlink(boolean on){dock.setBlink(on);}
+    /** SPEC 0.22: the panel takes banners from HA; show() runs on the channel thread and must only hand the banner over. */
+    interface BannerSink{String show(JSONObject args);}
+    private volatile BannerSink bannerSink;
+    void setBannerSink(BannerSink sink){bannerSink=sink;}
     void setOnDeviceLost(Runnable action){onDeviceLost=action;}
     void setOnDeviceChanged(Consumer<String> action){onDeviceChanged=action;}
     void setAppearanceListener(AppearanceListener listener){appearanceListener=listener;if(listener!=null)listener.onAppearance(appearance,background);}
@@ -205,6 +225,30 @@ public final class HeliosService extends Service {
         }catch(Exception e){return e.getClass().getSimpleName();}
         finally{if(c!=null)c.disconnect();tmp.delete();}
     }
+    static final int PICTURE_MAX_BYTES=6*1024*1024;
+    /**
+     * SPEC 0.22: the picture HA serves for an image or camera entity, shrunk while decoding. Origin from the pairing only, the
+     * path from a validated entity id only, the token in the header only - never in a URL or a log line. Throws with a short code.
+     */
+    static android.graphics.Bitmap fetchPicture(JSONObject conn,String path,int maxSide) throws java.io.IOException {
+        java.net.HttpURLConnection c=null;
+        try{
+            java.net.URI origin=java.net.URI.create(conn.optString("url",""));
+            c=(java.net.HttpURLConnection)new java.net.URL(origin.getScheme()+"://"+origin.getRawAuthority()+path).openConnection();
+            c.setConnectTimeout(5000);c.setReadTimeout(8000);c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("Authorization","Bearer "+conn.optString("token",""));
+            int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("http_"+code);
+            java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+            try(java.io.InputStream in=c.getInputStream()){
+                byte[] chunk=new byte[16384];int n;
+                while((n=in.read(chunk))!=-1){if(out.size()+n>PICTURE_MAX_BYTES)throw new java.io.IOException("too_large");out.write(chunk,0,n);}
+            }
+            android.graphics.Bitmap bitmap=decodeScaled(out.toByteArray(),maxSide);
+            if(bitmap==null)throw new java.io.IOException("not_an_image");
+            return bitmap;
+        }catch(IllegalArgumentException e){throw new java.io.IOException("bad_url");}
+        finally{if(c!=null)c.disconnect();}
+    }
     static android.graphics.Bitmap decodeBackground(java.io.File file,int fx,int fy){
         try{
             android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
@@ -231,16 +275,20 @@ public final class HeliosService extends Service {
     void onVoiceReady(){if(session!=null){session.onVoiceReady(this::requestMusicFocus);publishMusic();}}
 
     // --- music ---
-    boolean musicConfigured(){return connection!=null&&connection.optJSONObject("music_assistant")!=null;}
+    private String maConnectionIssue;
+    String musicConnectionStatus(){return maConnectionIssue!=null?maConnectionIssue:I18n.t("Łączenie z Music Assistant…");}
+    boolean musicConfigured(){JSONObject current=connection;return current!=null&&current.optJSONObject("music_assistant")!=null;}
     void setMusicListener(MusicListener listener){musicListener=listener;if(listener!=null)listener.onMusic(musicSnapshot());}
     /** Single source of the music state for the panel, telemetry and stats: the transport first, then the MA queue pause. */
     MusicSession.Ui musicUi(){
+        if(direct!=null&&direct.active())return "playing".equals(direct.state())?MusicSession.Ui.PLAYING:"paused".equals(direct.state())?MusicSession.Ui.PAUSED:MusicSession.Ui.NONE;
         MusicSession.Ui ui=session==null?MusicSession.Ui.NONE:session.ui();
         if(ui!=MusicSession.Ui.NONE)return ui;
         return queuePause.paused(SystemClock.elapsedRealtime())?MusicSession.Ui.PAUSED:MusicSession.Ui.NONE;
     }
     private static final java.util.List<String> QUEUE_PAUSE_COMMANDS=java.util.Collections.unmodifiableList(java.util.Arrays.asList("play","next","previous","stop"));
     MusicSnapshot musicSnapshot(){
+        if(direct!=null&&direct.active())return new MusicSnapshot(musicUi(),direct.title(),null,null,null,0,volume.percent(),direct.muted(),DIRECT_COMMANDS,false,true,direct.title(),null,-1,-1,0);
         return new MusicSnapshot(musicUi(),musicTitle,musicArtist,musicAlbum,musicArtwork,musicAccent,musicVolume,musicMuted,queuePaused()?QUEUE_PAUSE_COMMANDS:musicCommands,maConnected,localConnected,remoteInfo,musicIssue,musicProgressMs,musicDurationMs,musicProgressAt);
     }
     MusicAssistantClient ma(){return ma;}
@@ -257,6 +305,7 @@ public final class HeliosService extends Service {
     private boolean musicStatsScheduled;
     private boolean requestMusicFocus(){
         synchronized(focusLock){
+            if(direct!=null&&direct.active())return false;
             if(musicFocusHeld)return true;
             int result=audioManager.requestAudioFocus(musicFocus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN);
             musicFocusHeld=result==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;return musicFocusHeld;
@@ -271,6 +320,7 @@ public final class HeliosService extends Service {
     private boolean queuePaused(){return session!=null&&session.ui()==MusicSession.Ui.NONE&&queuePause.paused(SystemClock.elapsedRealtime());}
     /** Local overlay controls. Transport commands go over Sendspin when the server advertises them, else through the MA API; volume always through the MA API to this player. */
     void musicCommand(String command,Consumer<String> done){
+        if(direct.active()){done.accept(direct.command(command));return;}
         Consumer<String> report=issue(I18n.t("Muzyka"),done);
         boolean queuePaused=queuePaused(); // no transport session: play/stop go to the MA queue, focus is asked for on the next stream/start
         if(command.equals("play")&&!queuePaused&&session!=null&&!session.onUserPlay(this::requestMusicFocus)){report.accept(I18n.t("Głośnik jest zajęty przez inną aplikację"));return;}
@@ -299,12 +349,15 @@ public final class HeliosService extends Service {
         return error->{if(error!=null){musicIssue=prefix+": "+error;publishMusic();}done.accept(error);};
     }
     void musicMute(boolean muted,Consumer<String> done){
+        if(direct.active()){direct.mute(muted);done.accept(null);return;}
         Consumer<String> report=issue(I18n.t("Muzyka"),done);
         if(ma==null||lenovoPlayerId==null){if(sink!=null){sink.setMuted(muted);musicMuted=muted;reportPlayerState();publishMusic();report.accept(null);}else report.accept(I18n.t("Brak odtwarzacza"));return;}
         ma.mute(lenovoPlayerId,muted,r->main.post(()->report.accept(null)),e->main.post(()->report.accept(e)));
     }
     private void startMusic(){
-        JSONObject music=connection.optJSONObject("music_assistant");
+        JSONObject current=connection;
+        JSONObject music=current==null?null:current.optJSONObject("music_assistant");
+        maConnectionIssue=null;
         if(music==null)return;
         playerName=getSharedPreferences("helios",MODE_PRIVATE).getString("device_name","Helios"); // the HA device name; the bridge's player_name is gone (SPEC 0.10 pkt 5.4)
         String clientId=getSharedPreferences("helios",MODE_PRIVATE).getString("sendspin_client_id",null);
@@ -385,7 +438,12 @@ public final class HeliosService extends Service {
         }
         ma=new MusicAssistantClient(MusicAssistantClient.wsUrl(music.optString("url","")),music.optString("token",""),new MusicAssistantClient.Listener(){
             public void onConnection(boolean connected,String detail){if(diagnostics!=null)diagnostics.accept("ma_"+(connected?"connected":"down"),detail==null?"":detail);main.post(()->{
+                JSONObject saved=connection;
+                if(saved==null||!music.toString().equals(String.valueOf(saved.optJSONObject("music_assistant"))))return;
                 maConnected=connected;
+                maConnectionIssue=connected?null:I18n.t("Music Assistant odrzucił token").equals(detail)
+                        ?I18n.t("Music Assistant odrzucił token. Sprawdź opcje Heliosa w HA.")
+                        :I18n.t("Brak połączenia z Music Assistant. Zegar spróbuje ponownie.");
                 if(connected)findLenovo();
                 else if(queuePaused()){queueCheckToken++;endQueuePause("error=ma_down");} // nobody can confirm or end the pause any more
                 publishMusic();
@@ -465,11 +523,13 @@ public final class HeliosService extends Service {
             return AccentColor.average(pixels);
         }catch(Exception e){return 0;}
     }
-    static android.graphics.Bitmap decodeCover(byte[] bytes){
+    static android.graphics.Bitmap decodeCover(byte[] bytes){return decodeScaled(bytes,320);}
+    /** Decodes at the first power-of-two sample that brings the longer side to maxSide or below: the clock has little memory. */
+    static android.graphics.Bitmap decodeScaled(byte[] bytes,int maxSide){
         android.graphics.BitmapFactory.Options o=new android.graphics.BitmapFactory.Options();o.inJustDecodeBounds=true;
         android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,o);
         if(o.outWidth<=0||o.outHeight<=0)return null;
-        int sample=1;while(Math.max(o.outWidth,o.outHeight)/sample>320)sample*=2;
+        int sample=1;while(Math.max(o.outWidth,o.outHeight)/sample>maxSide)sample*=2;
         android.graphics.BitmapFactory.Options d=new android.graphics.BitmapFactory.Options();d.inSampleSize=sample;
         return android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.length,d);
     }
@@ -521,6 +581,7 @@ public final class HeliosService extends Service {
             public void onChannelIssue(String t){if(diagnostics!=null)diagnostics.accept("channel",t);main.post(()->{if(gen!=connections.generation())return;channelIssue=t;if(onChannelIssue!=null)onChannelIssue.accept(t);});}
             public void onDevice(String id,String area,String name){main.post(()->{
             boolean lost=deviceId!=null&&id==null;deviceId=id;
+            if(id==null)direct.stop();
             if(id!=null){
                 channelIssue=null;
                 String previous=getSharedPreferences("helios",MODE_PRIVATE).getString("appearance_device",null);
@@ -536,12 +597,23 @@ public final class HeliosService extends Service {
             if(onDeviceChanged!=null)onDeviceChanged.accept(id);
             });}
         });
+        device.mediaPlayer((args,active,reply)->main.post(()->{
+            if(!active.getAsBoolean())return;
+            synchronized(focusLock){
+                if(musicFocusHeld||(session!=null&&session.ui()==MusicSession.Ui.PLAYING)){
+                    reply.accept("speaker_busy");return;
+                }
+                direct.voice(voiceActive());
+                direct.play(args,active,reply);
+            }
+        }));
+        device.bluetooth(bluetooth());
         device.start();ha.start();
     }
-    private void stopHa(){if(device!=null){device.stop();device=null;}if(ha!=null){ha.stop();ha=null;}deviceId=null;}
+    private void stopHa(){if(direct!=null)direct.stop();if(device!=null){device.stop();device=null;}if(ha!=null){ha.stop();ha=null;}deviceId=null;}
     private Telemetry telemetry(){
         MusicSession.Ui ui=musicUi();
-        return new Telemetry(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,voiceState,dock.dockConnected(),dock.charging(),dock.ledOn(),dock.ledBrightness(),dock.padVersion(),volume.percent(),(SystemClock.elapsedRealtime()-startedAt)/1000,ui==MusicSession.Ui.PLAYING?"playing":ui==MusicSession.Ui.PAUSED?"paused":"none",lux);
+        return new Telemetry(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,voiceState,dock.dockConnected(),dock.charging(),dock.ledOn(),dock.ledBrightness(),dock.padVersion(),volume.percent(),(SystemClock.elapsedRealtime()-startedAt)/1000,direct.active()?direct.state():ui==MusicSession.Ui.PLAYING?"playing":ui==MusicSession.Ui.PAUSED?"paused":"none",lux,bluetoothState(),direct.title());
     }
     /** Allowlisted hardware commands from HA; the caller already validated names and argument ranges. */
     private String execute(String command,JSONObject args) throws Exception {
@@ -550,8 +622,9 @@ public final class HeliosService extends Service {
             case "lamp.turn_off":if(dock.unavailable()!=null)return "dock_unavailable";dock.turnOff();return null;
             case "lamp.set_brightness":if(dock.unavailable()!=null)return "dock_unavailable";dock.setBrightness(args.getInt("level"));return null;
             case "audio.set_device_volume":volume.set(args.getInt("percent"));return null;
+            case "banner.show":{BannerSink sink=bannerSink;return sink==null?"not_visible":sink.show(args);} // SPEC 0.22: no panel bound = nobody to show it to
             case "music.play":case "music.pause":case "music.stop":{ // Assist "wyłącz muzykę" through the HA media_player: the local transport, same path as the panel buttons
-                if(sendspin==null&&ma==null)return "no_music";
+                if(!direct.active()&&sendspin==null&&ma==null)return "no_music";
                 final String transport=command.substring("music.".length());
                 java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);final String[] error=new String[1];
                 main.post(()->musicCommand(transport,e->{error[0]=e;done.countDown();}));

@@ -150,7 +150,7 @@ public final class DashboardView extends FrameLayout {
     }
 
     public void setSpec(DashboardSpec spec,Actions actions){
-        this.spec=spec;this.actions=actions;dayPlans.clear();
+        this.spec=spec;this.actions=actions;dayPlans.clear();failedPictures.clear();pictures.clear();trends.clear();
         if(page>=spec.pages.size())page=0;
         buildPage();
     }
@@ -276,9 +276,38 @@ public final class DashboardView extends FrameLayout {
         public String time(){return time;}public String weekday(){return weekday;}public String date(){return date;}public String musicInfo(){return musicInfo;}public long now(){return System.currentTimeMillis();}
         public Tomorrow tomorrow(){return tomorrow;}
         public DayPlan dayPlan(String id){return dayPlans.get(id);}
+        public boolean pictureFailed(String id){return failedPictures.contains(id);}
     };
+    /** SPEC 0.22 pkt 4: image tiles whose last fetch failed; their last good picture stays under "Brak danych". */
+    private final Set<String> failedPictures=new HashSet<>();
+    /** The last good picture per image tile, kept here because a page swipe rebuilds the tiles. */
+    private final Map<String,SensorTrend> trends=new HashMap<>();
+    void trend(String entity,SensorTrend data){
+        trends.put(entity,data);
+        for(Tile t:tiles.values())if(t.trend!=null&&entity.equals(t.item.entity))t.theme();
+    }
+    boolean showing(DashboardSpec.Item item){
+        Tile tile=tiles.get(item.id);
+        return tile!=null&&tile.item==item&&tile.getVisibility()==VISIBLE;
+    }
+    java.util.Set<String> visibleTrends(){
+        java.util.Set<String> out=new java.util.LinkedHashSet<>();
+        for(Tile t:tiles.values())if(t.trend!=null&&t.getVisibility()==VISIBLE)out.add(t.item.entity);
+        return out;
+    }
+    private final Map<String,android.graphics.Bitmap> pictures=new HashMap<>();
+    /** The picture of an image tile from MainActivity; null = that fetch failed. */
+    public void picture(String id,android.graphics.Bitmap bitmap){
+        boolean changed=bitmap==null?failedPictures.add(id):failedPictures.remove(id);
+        if(bitmap!=null)pictures.put(id,bitmap);
+        Tile t=tiles.get(id);if(t!=null&&t.picture!=null&&bitmap!=null)t.picture(bitmap);
+        if(changed&&lastStates!=null)render(lastStates,lastVisibility,lastLive);
+    }
     /** The frame every card shares: grid box, theme, pending spinner, accessibility. What it shows comes from CardBodies, how it taps from CardDefinition. */
     private final class Tile extends FrameLayout {
+        final IconView bigIcon;
+        final TrendView trend;
+        boolean iconReady;
         final DashboardSpec.Item item;
         final CardDefinition def;final CardBodies.Body body;
         final LinearLayout split,column,head,side,valueLine;
@@ -287,6 +316,7 @@ public final class DashboardView extends FrameLayout {
         final IconView icon;
         final IconView valueIcon; // BIG_FIT only: the icon in front of the big value, null for every other layout
         final TextView title,value,detail,detail2;
+        final ImageView picture; // PICTURE only (SPEC 0.22): fills the tile under the title and the age of the shot
         final LinearLayout readings;
         final List<TextView> readingLabels=new ArrayList<>(),readingValues=new ArrayList<>();
         final ProgressBar spinner;
@@ -341,6 +371,20 @@ public final class DashboardView extends FrameLayout {
                     readings.addView(row);readingLabels.add(labelText);readingValues.add(reading);
                 }
             }
+            picture=def.layout==CardDefinition.Layout.PICTURE?new ImageView(getContext()):null;
+            if(picture!=null){
+                picture.setScaleType(ImageView.ScaleType.CENTER_CROP); // the tile is not the camera's shape: fill it, centred (the banner shows the whole scene)
+                addView(picture,0,new LayoutParams(-1,-1));setClipToOutline(true); // the rounded background clips the photo too
+                value.setVisibility(GONE);column.setGravity(Gravity.BOTTOM);
+                android.graphics.Bitmap kept=pictures.get(item.id);if(kept!=null)picture.setImageBitmap(kept);
+            }
+            bigIcon="icon".equals(item.display)?new IconView(getContext()):null;
+            if(bigIcon!=null)addView(bigIcon,new LayoutParams(1,1,Gravity.CENTER));
+            trend="trend".equals(item.display)?new TrendView(getContext()):null;
+            if(trend!=null){
+                value.setMaxLines(1);
+                column.addView(trend,new LinearLayout.LayoutParams(-1,0,1));
+            }
             spinner=new ProgressBar(getContext());spinner.setIndeterminate(true);spinner.setVisibility(GONE);addView(spinner,new LayoutParams(-2,-2,Gravity.TOP|Gravity.END));
             // The type's own word ("Pogoda") is not worth a line above a tile that already shows a weather icon;
             // a title someone wrote in the YAML still shows. The description keeps the word either way.
@@ -350,6 +394,12 @@ public final class DashboardView extends FrameLayout {
             if(item.interactive()){setClickable(true);setFocusable(true);setOnClickListener(v->{if(actions!=null&&!voidTap)actions.onTap(item);});}
             theme();
             if(clock)clock();
+        }
+        void picture(android.graphics.Bitmap bitmap){picture.setImageBitmap(bitmap);overPicture();}
+        /** Text over a photo: white with a dark shadow, readable in either theme; the theme colours while there is none. */
+        private void overPicture(){
+            if(picture==null||picture.getDrawable()==null)return;
+            for(TextView v:new TextView[]{title,detail}){v.setTextColor(0xFFFFFFFF);v.setShadowLayer(4*scale,0,scale,0xCC000000);}
         }
         private TextView line(Typeface face,int lines){TextView t=new TextView(getContext());t.setTypeface(face);t.setMaxLines(lines);t.setEllipsize(TextUtils.TruncateAt.END);t.setIncludeFontPadding(false);return t;}
         /** Over a photo: information tiles keep 92% of the surface colour, the clock a 70% black veil (SPEC 0.8b pkt 6); plain colour otherwise. */
@@ -370,13 +420,24 @@ public final class DashboardView extends FrameLayout {
                 if(tp.leftMargin!=gap){tp.leftMargin=gap;title.setLayoutParams(tp);}
             }
             head.setVisibility(title.getText().length()==0&&(inlineIcon||shownIcon==null)?GONE:VISIBLE);
+            overPicture();
             if(shownIcon!=null)icon.set(shownIcon,attention?Theme.ATTENTION:accent?t.accent:t.muted);
+            if(bigIcon!=null){
+                boolean ready=live&&iconReady&&shownIcon!=null;
+                bigIcon.setVisibility(ready?VISIBLE:GONE);split.setVisibility(ready?GONE:VISIBLE);
+                if(ready)bigIcon.set(shownIcon,accent?t.accent:t.muted);
+            }
+            if(trend!=null)trend.update(trends.get(item.entity),live?t.accent:t.muted,t.muted,scale);
             rule.setBackgroundColor((0x33<<24)|(t.muted&0xFFFFFF));
         }
         /** Sizes in 800x480 units; w/h are the tile's own size in those units, so the clock fits its hour by measurement. */
         void scale(float s,float w,float h){
             unitW=w;unitH=h;
             int pad=Math.round((clock?ClockLayout.PAD:readings!=null?12:14)*s);column.setPadding(pad,pad,pad,pad);
+            if(bigIcon!=null){
+                int px=Math.round(Math.min(w,h)*.70f*s);
+                bigIcon.setLayoutParams(new LayoutParams(px,px,Gravity.CENTER));
+            }
             int iconPx=Math.round((inlineIcon?52:readings!=null?22:26)*s);
             LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(iconPx,iconPx);if(inlineIcon)ip.rightMargin=Math.round(10*s);
             icon.setLayoutParams(ip);
@@ -387,6 +448,16 @@ public final class DashboardView extends FrameLayout {
                     ClockLayout.Plan plan=ClockLayout.plan((text,size)->{monoPaint.setTextSize(size);monoPaint.setLetterSpacing(-.05f);return monoPaint.measureText(text);},time,w,h,item.title!=null);
                     size(value,plan.hourSize,s);value.setLetterSpacing(-.05f);
                     size(detail,ClockLayout.DATE,s);size(detail2,ClockLayout.WEEKDAY,s);
+                    // Android's line height for Geist Mono includes a large descent. Reclaim only
+                    // whitespace above and below digits so the calendar fits at every font scale.
+                    Paint.FontMetricsInt fm=value.getPaint().getFontMetricsInt();
+                    android.graphics.Rect digits=new android.graphics.Rect();
+                    value.getPaint().getTextBounds("08:59",0,5,digits);
+                    int trim=Math.max(0,fm.descent-fm.ascent-Math.round(plan.hourSize*s*1.14f));
+                    LinearLayout.LayoutParams vp=new LinearLayout.LayoutParams(-1,-2);
+                    vp.topMargin=-Math.min(trim/2,Math.max(0,digits.top-fm.ascent-2));
+                    vp.bottomMargin=-Math.min(trim+vp.topMargin,Math.max(0,fm.descent-digits.bottom-2));
+                    value.setLayoutParams(vp);
                     detail.setVisibility(plan.showDate?VISIBLE:GONE);detail2.setVisibility(plan.showWeekday?VISIBLE:GONE);
                     break;}
                 case LARGE_VALUE:size(value,44,s);size(detail,18,s);break;
@@ -414,6 +485,7 @@ public final class DashboardView extends FrameLayout {
             boolean shown=def.feed==CardDefinition.Feed.MUSIC||live; // the music tile answers to the player, not to HA
             EntityStates.Entity e=item.entity==null?null:states.get(item.entity);
             known=ActionPolicy.usable(item.action,e);
+            iconReady=known; // A scene or button can be activated even before its first state change.
             CardBodies.CardContent c=body.render(item,states,shown,env);
             boolean changed=!c.value.equals(value.getText().toString());
             apply(c);
@@ -459,7 +531,7 @@ public final class DashboardView extends FrameLayout {
         }
         /** The second half of a wide tile: built like the first one - big icon, big value, a small line under it. */
         private void details(CardBodies.Side s){
-            String key=s==null?"":s.icon+" "+s.value+" "+s.detail;
+            String key=s==null?"":s.icon+"\0"+s.value+"\0"+s.detail;
             if(key.equals(rowsKey))return;
             rowsKey=key;
             side.removeAllViews();

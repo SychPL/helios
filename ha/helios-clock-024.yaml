@@ -1,0 +1,21 @@
+# Example for Helios 0.24. Change the five entity IDs to match your Home Assistant.
+# Copy only the helios section into an existing dashboard to keep the other views.
+title: Helios
+helios:
+  version: 6
+  pages:
+    - id: main
+      items:
+        - { id: clock, type: clock, column: 1, row: 1, width: 3, height: 2, title: Studio }
+        - { id: humidity, type: tile, entity: sensor.humidity, column: 4, row: 1, width: 1, height: 1, icon: 'mdi:water-percent' }
+        - { id: outside, type: tile, entity: sensor.outside, column: 1, row: 3, width: 1, height: 1, icon: 'mdi:thermometer' }
+        - { id: lamp, type: tile, entity: light.lamp, column: 4, row: 2, width: 1, height: 1, display: icon }
+        - { id: energy, type: tile, entity: sensor.watts, column: 4, row: 3, width: 1, height: 1, display: trend, icon: 'mdi:flash' }
+        - { id: temp, type: tile, entity: sensor.temp, column: 2, row: 3, width: 2, height: 1, display: trend }
+
+views:
+  - title: Helios
+    path: clock
+    cards:
+      - type: markdown
+        content: Edit the helios section of this dashboard or use the Helios sidebar to change the clock layout.

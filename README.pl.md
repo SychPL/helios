@@ -1,7 +1,27 @@
-# Helios — prototyp głosu na Lenovo Smart Clock 2
+# Helios na Lenovo Smart Clock 2
 
-> Ta część README opisuje historyczny rozwój wersji 0.5–0.8. Aktualny opis
-> projektu znajduje się w [README.md](README.md).
+## Aktualizacja do 0.24
+
+Najpierw zaktualizuj [integrację w HACS](https://github.com/SychPL/ha-helios/blob/v0.24.0/README.pl.md)
+i zrestartuj Home Assistant. Następnie zainstaluj
+[APK](https://github.com/SychPL/helios/releases/tag/v0.24.0) na istniejącej
+aplikacji, aby zachować parowanie i ustawienia.
+
+- [Przykładowy pulpit](ha/helios-clock-024.yaml) łączy duży zegar 3×2,
+  lampę i dwa wykresy dobowe. Podmień nazwy encji. Format 12/24 godziny
+  zmienisz w ustawieniach Androida.
+- [Karta obrazu](docs/ha-dashboard.md) z encją `camera.*` otwiera po
+  dotknięciu podgląd MJPEG przez HA na maksymalnie minutę. Automatyzacja
+  może wyświetlić baner ze zdjęciem za pomocą `helios.show_banner`.
+- W HA wybierz głośnik zegara jako cel `media_player.play_media`.
+  Dźwięk z lokalnego pliku i radio działają niezależnie od Music Assistant.
+- [Proxy Bluetooth](docs/SPEC-0.23-bluetooth-proxy.md) przekazuje rozgłoszenia
+  BLE do HA. Android 10 wymaga do tego zgody na lokalizację. Proxy możesz
+  wyłączyć w opcjach danego zegara w HA.
+- Odmowa dostępu do mikrofonu wyłącza funkcje głosowe bez stałego komunikatu
+  na pulpicie. Możesz je ponownie włączyć w menu zegara.
+
+## Język i karty
 
 Interfejs zegara obsługuje polski, angielski i niemiecki. Domyślnie korzysta z
 języka Androida; w menu Heliosa można wybrać „Automatycznie”, „Polski”,
@@ -22,13 +42,16 @@ opcjonalnej listy `todo`. Odświeża się co pięć minut i niczego nie zmienia 
 Konfiguracja i przykład YAML są w [instrukcji dashboardu](docs/ha-dashboard.md).
 
 Od wydania 0.21 aplikacja i integracja mają ten sam numer główny i poboczny:
-Helios 0.21.x odpowiada `ha-helios` 0.21.x. Wydania poprawkowe mogą mieć różne
+Helios 0.24.x odpowiada `ha-helios` 0.24.x. Wydania poprawkowe mogą mieć różne
 numery. Edytor pokazuje wersję każdego zegara i minimalną wersję wymaganą przez
 karty na pulpicie. Odmawia zapisu, jeżeli choć jeden zegar korzystający z tego
 pulpitu ma zbyt starą lub nieznaną wersję. Najpierw zaktualizuj zegary albo
 utwórz osobny pulpit. Wersja protokołu urządzenia jest numerowana oddzielnie.
 
 Natywna aplikacja Android jest w `app/`: stały pasek statusu, dashboard 4×3 konfigurowany w Home Assistant (zegar, pogoda, encje, światła, rolety, brama) i lokalny nasłuch Okay Nabu. Pakiet `pl.mateusz.helios`, wersja 0.8.0. Dotychczasowy Clock ADB Probe pozostaje osobną aplikacją.
+
+> Poniżej znajduje się historyczny opis rozwoju prototypu. Aktualne informacje
+> są także w [angielskim README](README.md).
 
 ## Dashboard 0.5.0
 

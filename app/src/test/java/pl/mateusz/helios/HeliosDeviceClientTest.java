@@ -17,12 +17,12 @@ public class HeliosDeviceClientTest {
     private final BlockingQueue<String> issues=new LinkedBlockingQueue<>();
     private final BlockingQueue<String> connections=new LinkedBlockingQueue<>();
     private volatile CountDownLatch hold;
-    private static Telemetry snapshot(int volume){return new Telemetry("0.7.0",8,"idle",true,null,false,null,"22.127",volume,5,"none",42);}
+    private static Telemetry snapshot(int volume){return new Telemetry("0.7.0",8,"idle",true,null,false,null,"22.127",volume,5,"none",42,"waiting",null);}
     private HeliosDeviceClient client() throws Exception {
         server=new HaDashboardClientTest.Server();server.start();assertTrue(server.ready.await(5,TimeUnit.SECONDS));
         ha=new HaDashboardClient(new JSONObject().put("url","http://127.0.0.1:"+server.getPort()).put("token","t"),null);
         HeliosDeviceClient client=new HeliosDeviceClient(ha,"install-1",telemetry::get,(command,args)->{
-            CountDownLatch latch=hold;if(latch!=null)latch.await(5,TimeUnit.SECONDS);
+            CountDownLatch latch=hold;if(latch!=null&&!command.equals("banner.show"))latch.await(5,TimeUnit.SECONDS);
             executed.add(command+":"+args);return command.equals("lamp.turn_off")?"oem_failure":null;
         },new HeliosDeviceClient.Listener(){
             public void onDevice(String deviceId,String areaId,String name){devices.add(deviceId+"/"+areaId);}
@@ -51,6 +51,7 @@ public class HeliosDeviceClientTest {
             assertEquals("[\"lamp\",\"volume\",\"music\"]",connect.getJSONArray("capabilities").toString());assertFalse(connect.has("pairing_code"));
             assertEquals("dev1/bedroom",devices.poll(5,TimeUnit.SECONDS));assertEquals("dev1",client.deviceId());
             JSONObject state=device("helios/state").getJSONObject("state");
+            assertEquals("waiting",state.getString("bluetooth_state"));
             assertEquals(40,state.getInt("volume_percent"));assertTrue(state.isNull("charging"));assertFalse(state.getBoolean("led_on"));assertEquals(5,state.getLong("uptime_seconds"));
             server.client.close(1001,"drop");
             assertEquals("null/null",devices.poll(5,TimeUnit.SECONDS));assertNull(client.deviceId());assertFalse(client.active());
@@ -81,6 +82,22 @@ public class HeliosDeviceClientTest {
             Set<String> done=new HashSet<>();
             for(int i=0;i<2;i++){JSONObject m=null;long until=System.currentTimeMillis()+5000;while(System.currentTimeMillis()<until){m=server.device.poll(5,TimeUnit.SECONDS);if(m!=null&&m.getString("type").equals("helios/result"))break;}done.add(m.getString("request_id")+":"+m.getString("status"));}
             assertTrue(done.toString(),done.contains("r7:ok")&&done.contains("r9:ok"));
+        }finally{client.stop();ha.stop();server.stop(2000);}
+    }
+    @Test public void bannersSkipTheHardwareQueueAndAreNeverBusy() throws Exception { // SPEC 0.22 pkt 2
+        HeliosDeviceClient client=client();
+        try{
+            assertEquals("dev1/bedroom",devices.poll(5,TimeUnit.SECONDS));device("helios/state");
+            hold=new CountDownLatch(1);
+            server.sendCommand("m1","music.play",new JSONObject()); // stuck waiting for Music Assistant
+            Thread.sleep(200);
+            server.sendCommand("b1","banner.show",new JSONObject().put("title","A"));
+            server.sendCommand("b2","banner.show",new JSONObject().put("title","B"));
+            assertEquals("ok",result("b1").getString("status"));assertEquals("ok",result("b2").getString("status"));
+            assertEquals("banner.show:{\"title\":\"A\"}",executed.poll(1,TimeUnit.SECONDS));assertEquals("banner.show:{\"title\":\"B\"}",executed.poll(1,TimeUnit.SECONDS));
+            server.sendCommand("b3","banner.show",new JSONObject().put("title","").put("duration",60));assertEquals("invalid_args",result("b3").getString("code"));
+            hold.countDown();hold=null;
+            assertEquals("ok",result("m1").getString("status"));
         }finally{client.stop();ha.stop();server.stop(2000);}
     }
     @Test public void staleCommandsNeverReachHardwareAfterTheChannelEnds() throws Exception {
