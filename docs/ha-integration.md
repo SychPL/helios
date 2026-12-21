@@ -24,7 +24,7 @@ Kontrakt kanału i allowlista komend (`lamp.turn_on`, `lamp.turn_off`, `lamp.set
 6. Na zegarze dotknij **Dalej** (zegar sprawdza `GET /api/helios/pair`), wpisz kod → OK. Zegar wysyła `POST /api/helios/pair` bez tokena; integracja tworzy mu użytkownika systemowego HA z tokenem na 10 lat, a jeśli w HA jest Music Assistant, także osobny token MA i adres Sendspin (zdarzenie `connection` po połączeniu).
 7. Przypisz urządzenie do obszaru (np. Sypialnia). Od następnej rozmowy `assist_pipeline/run` dostaje `device_id` tego urządzenia. Stary token administratora z `.local/ha.json` usuń ręcznie w profilu HA - integracja go nie zna.
 
-Ponowne parowanie tego samego zegara (menu → **Paruj z HA**) odświeża istniejący wpis: nowy użytkownik i token, stare usunięte dopiero po sukcesie. Usunięcie integracji usuwa użytkownika zegara, jego token MA i katalog obrazów; zegar dostaje `auth_invalid`, przestaje się łączyć i prosi o ponowne parowanie. Szczegóły kontraktu (`GET/POST /api/helios/pair`, zdarzenie `connection`, ponowna subskrypcja po `removed`): [SPEC 0.10](SPEC-0.10-onboarding.md).
+Ponowne parowanie tego samego zegara (**HELIOS → Łączność → Paruj z HA**) odświeża istniejący wpis: nowy użytkownik i token, stare usunięte dopiero po sukcesie. Usunięcie integracji usuwa użytkownika zegara, jego token MA i katalog obrazów; zegar dostaje `auth_invalid`, przestaje się łączyć i prosi o ponowne parowanie. Szczegóły kontraktu (`GET/POST /api/helios/pair`, zdarzenie `connection`, ponowna subskrypcja po `removed`): [SPEC 0.10](SPEC-0.10-onboarding.md).
 
 ## Zachowanie
 
@@ -35,7 +35,9 @@ Ponowne parowanie tego samego zegara (menu → **Paruj z HA**) odświeża istnie
 
 ## Lokalnie na zegarze
 
-Menu → **Urządzenie: głośność i lampka**: suwak głośności (zmiana po puszczeniu), przełącznik lampki, jasność 1-10. Menu → **Paruj z HA** otwiera okno wyboru HA (0.10); most `tools/native_bridge.py` służy już tylko do dostarczania APK w pętli deweloperskiej i jako odbiornik diagnostyki (adres w opcjach integracji), nie do parowania.
+Przytrzymaj **HELIOS**. W zakładce **Skróty** zmienisz głośność i jasność lampki (1–10) po puszczeniu suwaka. Przełączniki mikrofonu i lampki zostawiają menu otwarte. **Łączność → Paruj z HA** otwiera okno wyboru HA. [Tryb dziecięcy](../README.pl.md#skróty-i-tryb-dziecięcy) blokuje lokalne sterowanie w Heliosie. Automatyzacje i polecenia z HA nadal działają.
+
+Most `tools/native_bridge.py` służy do dostarczania APK w pętli deweloperskiej i odbioru diagnostyki (adres w opcjach integracji).
 
 Kod, testy (`pip install -r requirements_test.txt && pytest tests`, Python 3.14, HA 2026.8.3) i workflow hassfest/HACS żyją w `SychPL/ha-helios`; ten katalog `ha/` zawiera tylko YAML panelu.
 

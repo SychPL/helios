@@ -14,12 +14,43 @@ Helios is a sideloaded Android launcher. It works without Google services and
 only becomes your default launcher if you choose it. The clock connects to HA,
 configured music and image sources, and the media URLs you ask it to play.
 
-## Upgrading to 0.24
+## Quick controls and child mode
 
-Update [ha-helios](https://github.com/SychPL/ha-helios/releases/tag/v0.24.0)
-in HACS and restart Home Assistant. Install the
-[APK](https://github.com/SychPL/helios/releases/tag/v0.24.0) over the existing
-app to keep pairing and preferences. Update all clocks sharing a dashboard
+Hold **HELIOS** at the top left. In **Quick**, tap the microphone or dock light
+switch to change it without closing the menu. Drag a slider and release to set
+the volume or brightness. Tap the speaker to mute, then tap it again to restore
+the previous volume. **Night clock** dims the display until the next touch
+or alert, without changing your schedule.
+
+![Helios quick controls on a simulated 800×480 clock with a dock](docs/images/menu-0241.png)
+
+- **Display → Menu & touch** sets the minimum display brightness while you use
+  the clock. It defaults to 40% and stays in effect for the entire time the
+  menu is open, even after 15 seconds. The dashboard gets the same minimum
+  for 15 seconds after a touch. A brighter screen stays bright.
+- **Display → Dashboard** leaves brightness on **Auto** at the far left.
+  Slide right to set a fixed level for the awake dashboard. This affects
+  Helios only. The dim night clock and Android settings stay unchanged.
+- Under **Display**, you can also turn on single-tap access to the menu, pick
+  a language and adjust the darkness threshold. **Use HA** restores the
+  thresholds from Home Assistant. Holding HELIOS still works when unlocked.
+- **Display → Child mode** blocks dashboard touches and pauses Helios voice
+  control, even after an app restart. Wake a sleeping clock with a tap, then
+  **hold the padlock at the top left for five full seconds**. The ring shows
+  progress. Lifting your finger or sliding away resets it. Unlocking restores
+  the previous microphone setting. HA updates, alerts and playback continue.
+  The lock covers Helios only. Android system controls remain available.
+- **Connections** shows HA and Bluetooth status. Tap the HA status in the
+  menu header to jump there. **System** contains apps, clock tools and updates.
+
+## Upgrading to 0.24.1
+
+If you already use ha-helios 0.24.0, install the
+[0.24.1 APK](https://github.com/SychPL/helios/releases/tag/v0.24.1) over the
+existing app to keep pairing and preferences. No Home Assistant restart is
+needed. For earlier versions, first update
+[ha-helios](https://github.com/SychPL/ha-helios/releases/tag/v0.24.0)
+in HACS and restart Home Assistant. Update all clocks sharing a dashboard
 before saving a new tile style. Existing layouts keep their current appearance.
 
 - **Clock and readings.** A large clock uses the available width and follows
@@ -38,7 +69,9 @@ before saving a new tile style. Existing layouts keep their current appearance.
   nearby BLE advertisements and provide three GATT connection slots.
   Android 10 needs location permission and the location switch for scanning.
   Helios does not read GPS coordinates. The clock menu shows what needs
-  attention. To opt out, turn off **Bluetooth proxy** in that clock's Helios
+  attention. **Connections** shows how recently a BLE packet arrived. On
+  Android 10, Helios renews the scan after 25 minutes so it keeps receiving
+  advertisements. To opt out, turn off **Bluetooth proxy** in that clock's Helios
   options in HA. [Protocol and limitations](docs/SPEC-0.23-bluetooth-proxy.md).
 - **Voice controls.** Denying microphone access turns off Helios voice
   features without a persistent prompt. Turn them back on from the clock
@@ -49,10 +82,10 @@ before saving a new tile style. Existing layouts keep their current appearance.
 ## Languages
 
 The clock interface supports Polish, English and German. It follows Android's
-language by default; for other system languages it falls back to Polish. Open
-the Helios menu and tap **Language** to cycle through Automatic, Polski,
-English and Deutsch. The choice is saved on the clock and the interface reloads
-immediately. Dates and numeric readings use the selected language's formatting.
+language by default and falls back to Polish for other system languages. In
+**Display**, use the language row to select **Auto**, **Polski**, **English** or **Deutsch**.
+The choice is saved on the clock and the menu reopens on the same tab.
+Dates and numeric readings use the selected language's formatting.
 Names and text supplied by Home Assistant remain as configured there.
 
 The Polish text in the Java source is the fallback. English and German entries
@@ -95,7 +128,7 @@ The application keeps its own update source and package identity.
   version 0.21 or newer; the editor needs `ha-helios` 0.21 or newer.
 - **Screensaver.** After a quiet minute the clock can fall back to a dim clock
   face - always, only in a dark room, or never. The mode, the timings and the
-  light thresholds come from Home Assistant, the darkness from the built-in
+  default light thresholds come from Home Assistant, the darkness from the built-in
   light sensor, and a tile that wants attention keeps the panel awake. The
   background can be a slideshow from your own photo storage. See
   [docs/SPEC-0.14-wygaszacz-zdjecia.md](docs/SPEC-0.14-wygaszacz-zdjecia.md).
@@ -122,7 +155,7 @@ The application keeps its own update source and package identity.
 
 The clock ships with no ADB and no way to grant an app anything, which is why some of the useful things a wall
 panel wants (its own microphone permission, system brightness, coming back after a power cut, updating itself
-without a dialog) are out of reach. The menu entry **Narzędzia zegara** talks to
+without a dialog) are out of reach. The menu entry **System → Clock tools** talks to
 [smartclock2tool](https://github.com/SychPL/smartclock2tool) for exactly those, through a bridge with a closed list
 of operations.
 
@@ -167,6 +200,9 @@ export JAVA_HOME="/path/to/jbr"        # the JDK that ships with Android Studio
 
 `local.properties` points at your Android SDK; platform 35 and build-tools
 36.0.0 are needed. The result is `app/build/outputs/apk/debug/app-debug.apk`.
+`assembleDebug` runs `verifyDebugApk` on the packaged file. It checks the
+bundled fonts, icons, wake-word model, native engine and translation files,
+then compares every packaged asset with its source.
 Java 8 language level, minSdk 27 and targetSdk 29, no AndroidX - the clock runs
 Android 10 and the app is deliberately small and old-fashioned.
 

@@ -75,12 +75,14 @@ wrzucałby wygaszacz natychmiast, w środku zdania.
 - Pod spodem data małym krojem, ta sama co na panelu.
 - Bez przesuwania treści przeciw wypaleniu. Ekran jest IPS, ryzyka nie potwierdza żaden pomiar, a poprawne
   przesuwanie w granicach ekranu to nie jedna linijka. Wraca do rozważenia, jeśli wypalenie kiedyś wystąpi.
-- Jasność okna schodzi do `0.01`; przy wyjściu wraca do `BRIGHTNESS_OVERRIDE_NONE`, czyli pod kontrolę
-  automatyki firmware'u.
-- **Jeden arbiter jasności.** Dziś dotyk podbija jasność o 0,2 i po 15 s bezwarunkowo oddaje ją systemowi
-  (`unboost`). Wejście w wygaszacz musi skasować ten odroczony powrót i ustawić `0.01`; wyjście przywraca
-  `NONE`, a dopiero potem wyjście przez dotyk może nałożyć zwykłe podbicie. Bez tego dwa mechanizmy będą
-  sobie nawzajem nadpisywać jasność okna.
+- W trybie ciemności i po ręcznym wybraniu zegara nocnego jasność okna schodzi do `0.01`.
+  Tryb pokazu zdjęć zachowuje jasność systemową.
+- **Od wersji 0.24.1** o jasności okna decyduje `ScreenBrightness`. Zegar nocny ma pierwszeństwo
+  i zeruje licznik dotyku. Aktywny pulpit korzysta z ustawienia Androida (`Auto`) albo ze stałego
+  poziomu wybranego na zegarze. Po dotknięciu pulpitu przez 15 s obowiązuje minimum z ustawienia
+  **Menu i dotyk** (domyślnie 40%). Otwarte menu i okna sterowania utrzymują to minimum bez ograniczenia
+  czasu. Po ich zamknięciu obowiązuje pozostały czas od dotknięcia pulpitu, a potem jasność pulpitu.
+  Wyjście z aplikacji zwalnia nadpisanie jasności okna.
 
 ## 7. Czego wygaszacz nie robi
 

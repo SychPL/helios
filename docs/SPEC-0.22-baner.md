@@ -136,6 +136,9 @@ w ha-helios (`PROTOCOL.md`) i w aplikacji (`HeliosDeviceClient.COMMANDS`) dostaj
   każdy z nich to osobne okno `Dialog`, więc baner potrzebuje własnego okna na wierzchu,
   a nie widoku w `DashboardView`. Niczego nie zamyka: po zamknięciu banera otwarty panel
   jest dokładnie taki, jak był.
+- Od wersji 0.24.1 w trybie dziecięcym baner pojawia się u dołu ekranu, żeby kłódka
+  pozostała dostępna. Dotyk nie zamyka wtedy banera. Po odblokowaniu nadal aktywny
+  baner wraca na górę i można go zamknąć.
 - Bez zdjęcia: pasek z tytułem i tekstem, około 1/4 wysokości ekranu.
 - Ze zdjęciem: wyższy, około 1/2 wysokości; zdjęcie po lewej (dopasowane w całości,
   bez przycinania - twarz kuriera nie może zostać ucięta), tytuł, tekst i godzina
