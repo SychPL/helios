@@ -53,7 +53,7 @@ public class UpdaterTest {
             if(r==null){log.add("clear");if(clearOk)record=null;return clearOk;}
             log.add("save");saves++;boolean ok=saveOk&&saves!=saveFailAt;if(ok)record=r;return ok;
         }
-        public File cacheDir(){return new File(System.getProperty("java.io.tmpdir"));}
+        File cache=new File(System.getProperty("java.io.tmpdir"));public File cacheDir(){return cache;}
         public void deleteFile(String path){log.add("delete");}
         public void status(String text){log.add("status:"+text);}
         public void launch(android.content.Intent intent){log.add("launch");}
@@ -100,6 +100,14 @@ public class UpdaterTest {
         u.run();h.log.clear();h.sealed=Boolean.TRUE;String op2=h.record.getString("id");
         u.onStatus(op,android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED,null,"/tmp/x.apk","aborted");assertEquals("a stale operation id never clears the current record",Arrays.asList("delete"),h.log);assertNotNull(h.record);h.log.clear();
         u.onStatus(op2,android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED,null,"/tmp/y.apk","INSTALL_FAILED_UPDATE_INCOMPATIBLE");assertEquals("a final non-success status reports the installer's reason and clears",Arrays.asList("status:Instalacja odrzucona: INSTALL_FAILED_UPDATE_INCOMPATIBLE","delete","clear"),h.log);assertNull(h.record);assertFalse(u.busy());
+    }
+    @Test public void restoreSweepsWhatRunAndFetchLeftBehind() throws Exception {
+        Host h=new Host();h.cache=java.nio.file.Files.createTempDirectory("helios-cache").toFile();
+        for(String name:new String[]{"update-0a1b.apk","silent-2c3d.apk","background.jpg"})assertTrue(new File(h.cache,name).createNewFile());
+        try{
+            new Updater(h,"0.9.0",28).restore();
+            assertEquals("both kinds of download, nothing else",Arrays.asList("delete","delete"),h.log);
+        }finally{for(File f:h.cache.listFiles())f.delete();h.cache.delete();}
     }
     @Test public void restoreAfterProcessDeath() throws Exception {
         Host h=new Host();h.record=new JSONObject().put("id","a").put("session",-1).put("file","/tmp/a.apk").put("started",0);

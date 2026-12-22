@@ -144,7 +144,7 @@ final class Updater {
             if("abandon".equals(restoreDecision(true,sealed))){if(sealed!=null)host.abandon(session);cleanup(record);}
         }
         // both kinds of download: the installer path and the one handed to the clock tools
-        File[] stale=host.cacheDir().listFiles((d,n)->(n.startsWith("helios-update-")||n.startsWith("silent-"))&&n.endsWith(".apk"));
+        File[] stale=host.cacheDir().listFiles((d,n)->(n.startsWith("update-")||n.startsWith("silent-"))&&n.endsWith(".apk"));
         String keep=record==null?null:record.optString("file");
         if(stale!=null)for(File f:stale)if(!f.getPath().equals(keep))host.deleteFile(f.getPath());
     }
