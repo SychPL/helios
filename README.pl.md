@@ -30,14 +30,40 @@ ekran do dotknięcia lub powiadomienia i pozostawia harmonogram bez zmian.
   Są tam też opcje Bluetooth i parowanie. Aplikacje, narzędzia i aktualizacje
   znajdziesz w zakładce **System**.
 
-## Aktualizacja do 0.24.1
+## Aktualizacja do 0.25.0
 
-Jeśli masz już integrację ha-helios 0.24.0, zainstaluj
-[APK 0.24.1](https://github.com/SychPL/helios/releases/tag/v0.24.1)
-na istniejącej aplikacji. Zachowasz parowanie i ustawienia. Home Assistant
-nie wymaga restartu. Przy starszej integracji najpierw zaktualizuj
-[ha-helios w HACS](https://github.com/SychPL/ha-helios/blob/v0.24.0/README.pl.md)
-i uruchom ponownie Home Assistant.
+Najpierw zaktualizuj w HACS
+[ha-helios do 0.25.0](https://github.com/SychPL/ha-helios/releases/tag/v0.25.0)
+i uruchom ponownie Home Assistant. Potem zainstaluj
+[APK 0.25.0](https://github.com/SychPL/helios/releases/tag/v0.25.0) na istniejącej
+aplikacji. Parowanie, ustawienia i pulpity zostają.
+
+![Zegar nocny na tle zdjęcia, symulowany zegar 800×480](docs/images/photos-025.png)
+
+- **Pokaz zdjęć.** Przy świetle zegar nocny może pokazywać zdjęcia z folderu
+  albo albumu w Home Assistant. Po ciemku zostaje czarny.
+  [Album wybiera się w opcjach zegara](https://github.com/SychPL/ha-helios/blob/main/README.pl.md#pokaz-zdjęć).
+- **Stuknięcie w obudowę** wycisza migającą lampkę i baner. Po ciemku zapala
+  lampkę docka, a następne ją gasi. Lampka zgaśnie też sama po 10 minutach.
+  Każde stuknięcie trafia do HA jako zdarzenie przycisku, więc możesz na nim
+  oprzeć własną automatyzację. [Szczegóły](docs/SPEC-0.24-obudowa.md).
+- **Wyłącznik mikrofonu.** Menu zegara i HA pokazują, że mikrofon wyłączono
+  przełącznikiem na obudowie.
+- **Mniej fałszywych wybudzeń.** Helios musi być teraz pewniejszy, że usłyszał
+  „Okay Nabu”. W 42 godzinach nagranej polskiej mowy dawne ustawienie obudziło
+  go 13 razy, nowe ani razu. Z drugiego końca pokoju trzeba czasem powiedzieć
+  hasło wyraźniej.
+- **Spokojniejsza historia w HA.** Krótkie przerwy pada, który dobija telefon,
+  nie kończą już ładowania. Czujnik światła zgłasza zmianę od jednej dziesiątej
+  poprzedniej wartości.
+- **Wersja release.** Opublikowany APK nie jest już wersją debug, więc przez ADB
+  nie da się odczytać tokenu HA z plików aplikacji. Klucz podpisu jest ten sam.
+
+Nowości 0.25 sprawdzono na emulatorze, z atrapą usług fabrycznych. Stuknięcie
+i wyłącznik mikrofonu trzeba jeszcze potwierdzić na prawdziwym zegarze.
+[Jak to zrobić](docs/SPEC-0.24-obudowa.md) opisuje punkt 6.
+
+### Dodane w 0.24
 
 - [Przykładowy pulpit](ha/helios-clock-024.yaml) łączy duży zegar 3×2,
   lampę i dwa wykresy dobowe. Podmień nazwy encji. Format 12/24 godziny
@@ -76,7 +102,7 @@ opcjonalnej listy `todo`. Odświeża się co pięć minut i niczego nie zmienia 
 Konfiguracja i przykład YAML są w [instrukcji dashboardu](docs/ha-dashboard.md).
 
 Od wydania 0.21 aplikacja i integracja mają ten sam numer główny i poboczny:
-Helios 0.24.x odpowiada `ha-helios` 0.24.x. Wydania poprawkowe mogą mieć różne
+Helios 0.25.x odpowiada `ha-helios` 0.25.x. Wydania poprawkowe mogą mieć różne
 numery. Edytor pokazuje wersję każdego zegara i minimalną wersję wymaganą przez
 karty na pulpicie. Odmawia zapisu, jeżeli choć jeden zegar korzystający z tego
 pulpitu ma zbyt starą lub nieznaną wersję. Najpierw zaktualizuj zegary albo
@@ -124,10 +150,10 @@ Budowanie (własny Gradle wrapper; zależności Java pobierane z Maven Central):
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
-./gradlew.bat assembleDebug lintDebug testDebugUnitTest
+./gradlew.bat testDebugUnitTest lintDebug assembleRelease
 ```
 
-Lokalny `local.properties` wskazuje Android SDK. Potrzebne platform 35 i build-tools 36.0.0. Wynik: `app/build/outputs/apk/debug/app-debug.apk`.
+Lokalny `local.properties` wskazuje Android SDK. Potrzebne platform 35 i build-tools 36.0.0. Wynik: `app/build/outputs/apk/release/app-release.apk`, podpisany kluczem debug tego komputera.
 
 Bez `.local/provision.json` APK buduje się bez adresu parowania. Aby skonfigurować nowe urządzenie, przygotuj `.local/ha.json` i raport `python tools/ha_preflight.py --output artifacts/ha-preflight-auth-20260915.json`, następnie wykonaj `python tools/native_bridge.py --prepare` przed budowaniem APK. Modele, biblioteka ARMv7 i fonty wraz z licencjami są w repozytorium. Skrypty eksperymentalne w `probes/` i część narzędzi agenta nadal korzystają z zasobów sąsiedniego projektu `lenovo_clock`; nie są wymagane do budowania aplikacji.
 

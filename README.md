@@ -43,15 +43,41 @@ or alert, without changing your schedule.
 - **Connections** shows HA and Bluetooth status. Tap the HA status in the
   menu header to jump there. **System** contains apps, clock tools and updates.
 
-## Upgrading to 0.24.1
+## Upgrading to 0.25.0
 
-If you already use ha-helios 0.24.0, install the
-[0.24.1 APK](https://github.com/SychPL/helios/releases/tag/v0.24.1) over the
-existing app to keep pairing and preferences. No Home Assistant restart is
-needed. For earlier versions, first update
-[ha-helios](https://github.com/SychPL/ha-helios/releases/tag/v0.24.0)
-in HACS and restart Home Assistant. Update all clocks sharing a dashboard
-before saving a new tile style. Existing layouts keep their current appearance.
+First update [ha-helios](https://github.com/SychPL/ha-helios/releases/tag/v0.25.0)
+to 0.25.0 in HACS and restart Home Assistant. Then install the
+[0.25.0 APK](https://github.com/SychPL/helios/releases/tag/v0.25.0) over the
+existing app. Pairing, preferences and dashboards stay as they are.
+
+![The night clock over a photo on a simulated 800×480 clock](docs/images/photos-025.png)
+
+- **Photo slideshow.** In a lit room the night clock can show photos from a
+  folder or album in Home Assistant. In the dark it stays black.
+  [Choose the album in the clock's options](https://github.com/SychPL/ha-helios#photo-slideshow).
+- **Tap on the casing.** Knock on the clock's body to silence a blinking dock
+  lamp or a banner. In the dark, a knock lights the dock lamp behind the night
+  clock and the next one puts it out. It also goes out by itself after ten
+  minutes. Home Assistant gets every knock as a
+  [button event](https://github.com/SychPL/ha-helios#tap-on-the-casing) for
+  your own automations.
+- **Microphone switch.** The clock menu and Home Assistant show when the
+  switch on the casing has muted the microphone.
+- **Fewer false wake-ups.** Helios now has to be surer that it heard "Okay
+  Nabu". On 42 hours of recorded Polish speech the old setting woke the clock
+  13 times and the new one never did. From across the room you may have to say
+  it a little more clearly.
+- **Less noise in the HA history.** The short pauses of a charging pad topping
+  up a phone no longer end the charge. The light sensor reports a change once
+  it reaches a tenth of the last value.
+- **Release build.** The published APK is no longer debuggable, so ADB can't
+  read the clock's Home Assistant token out of the app's files. The signing key
+  is the same.
+
+### Added in 0.24
+
+Update all clocks sharing a dashboard before saving a new tile style. Existing
+layouts keep their current appearance.
 
 - **Clock and readings.** A large clock uses the available width and follows
   Android's 12/24-hour setting. In the Helios sidebar, select a generic tile
@@ -129,8 +155,8 @@ The application keeps its own update source and package identity.
 - **Screensaver.** After a quiet minute the clock can fall back to a dim clock
   face - always, only in a dark room, or never. The mode, the timings and the
   default light thresholds come from Home Assistant, the darkness from the built-in
-  light sensor, and a tile that wants attention keeps the panel awake. The
-  background can be a slideshow from your own photo storage. See
+  light sensor, and a tile that wants attention keeps the panel awake. In a lit
+  room the background can be a slideshow from your own photos (0.25). See
   [docs/SPEC-0.14-wygaszacz-zdjecia.md](docs/SPEC-0.14-wygaszacz-zdjecia.md).
 - **Voice.** Optional local wake word detection ("Okay Nabu", microWakeWord
   ARMv7 engine with a pinned model). Nothing is recorded or sent before the
@@ -143,8 +169,9 @@ The application keeps its own update source and package identity.
   Assist ducks or pauses the music while you talk.
 - **A device in Home Assistant.** The companion integration
   [SychPL/ha-helios](https://github.com/SychPL/ha-helios) creates a device with
-  sensors (app version, voice state, dock), a light for the dock lamp, a volume
-  number and a media player. Assigning the device to an area gives your voice
+  sensors (app version, voice state, dock, microphone switch), a light for the
+  dock lamp, a volume number, a media player and a button event for a tap on
+  the casing. Assigning the device to an area gives your voice
   commands room context.
 - **Pairing without tokens.** The clock finds Home Assistant over mDNS (or you
   type the address), Home Assistant shows a six-digit code, and the integration
@@ -168,7 +195,9 @@ offers to fetch it and nothing else changes. The contract is [SPEC 0.12](docs/SP
 Built and verified on a **Lenovo Smart Clock 2** (MT8167, Android 10), retail
 firmware `LenovoCD-24502F_ROW_1.2.2.627_220105`. The dock lamp and phone
 charging detection use the OEM binder service of the Lenovo charging dock, so
-those two features need the dock; everything else works without it.
+those two features need the dock; everything else works without it. The tap on
+the casing comes from the clock's accelerometer. The firmware supports two
+models of it and only one reports taps.
 
 The clock ships with no launcher, no browser and no ADB. Getting an APK onto it
 for the first time is the hard part, and it is covered in
@@ -198,14 +227,17 @@ for emulator and device builds and finish one build before starting the next.
 
 ```bash
 export JAVA_HOME="/path/to/jbr"        # the JDK that ships with Android Studio
-./gradlew clean testDebugUnitTest assembleDebug lintDebug
+./gradlew clean testDebugUnitTest lintDebug assembleRelease
 ```
 
 `local.properties` points at your Android SDK; platform 35 and build-tools
-36.0.0 are needed. The result is `app/build/outputs/apk/debug/app-debug.apk`.
-`assembleDebug` runs `verifyDebugApk` on the packaged file. It checks the
+36.0.0 are needed. The result is `app/build/outputs/apk/release/app-release.apk`,
+signed with your own Android debug key. Android refuses to install it over the
+published APK, which has a different signature, so uninstall that one first.
+`assembleRelease` runs `verifyReleaseApk` on the packaged file. It checks the
 bundled fonts, icons, wake-word model, native engine and translation files,
-then compares every packaged asset with its source.
+then compares every packaged asset with its source. For a build that
+`adb shell run-as` can look into, use `assembleDebug`.
 Java 8 language level, minSdk 27 and targetSdk 29, no AndroidX - the clock runs
 Android 10 and the app is deliberately small and old-fashioned.
 
@@ -216,7 +248,7 @@ licenses and SHA-256 provenance under `app/src/main/assets/` and
 ## Version compatibility
 
 Starting with 0.21, the app and `ha-helios` use the same major and minor number
-for a feature release. Helios 0.24.x pairs with `ha-helios` 0.24.x. Patch
+for a feature release. Helios 0.25.x pairs with `ha-helios` 0.25.x. Patch
 numbers can advance independently. The editor shows each paired clock's app
 version and the minimum app version required by the dashboard. It refuses to
 save if any clock using that dashboard is older or its version is unknown.
@@ -231,6 +263,11 @@ with Home Assistant 2026.12.2, including BLE advertisements and media-source
 playback. The 800×480 Android emulator tests used simulated sensor history,
 camera streams and Music Assistant responses. Camera and audio format support
 depends on the source and the codecs on the device.
+
+The additions of 0.25 were tested on the emulator only, with stand-ins for the
+factory services. The tap on the casing and the microphone switch come from
+reading the factory firmware and still need confirming on a real clock:
+[how to check yours](docs/SPEC-0.24-obudowa.md) (Polish, section 6).
 
 Documentation is mostly in Polish: the specifications under `docs/` (`SPEC-*`)
 are the authoritative description of every feature, and `docs/INSTALL.md` plus
