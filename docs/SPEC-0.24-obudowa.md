@@ -28,7 +28,8 @@ Progi pochodzą z nagrania na prawdziwym zegarze (`app/src/test/resources/knocks
 | dotknięcie ekranu | do 0,9 g | wykluczone przez sam dotyk |
 | telefon odłożony na dock | 1-2 g, narasta wolniej | zwykle nic, czasem jedno |
 
-Dotyk, klawisz głośności albo przesunięcie wyłącznika mikrofonu do 0,6 s przed serią lub w jej trakcie unieważnia ją. Pod
+Dotyk, klawisz głośności (broadcast `com.tonly.KEYCODE_VOLUME_UP` / `_DOWN`) albo przesunięcie wyłącznika mikrofonu do 0,6 s przed
+serią lub w jej trakcie unieważnia ją. Pod
 otwartym menu i w trybie dziecięcym stuknięcia nie są liczone wcale, także dla HA.
 
 **Dlaczego nie fabryczne stuknięcie.** Firmware ma własne: przerwanie akcelerometru, klawisz 249 i broadcast
@@ -84,7 +85,9 @@ zwrotne z kodem 1: 0 = wyciszony, 1 = włączony). Pierwszy odczyt przychodzi od
 
 - Nagranie wzorcowe: 5 lekkich i 5 mocnych stuknięć, 5 dotknięć ekranu, telefon na docku, kubek i biurko. Wynik z tabeli w pkt 2
   zachodzi w każdej fazie próbkowania 100 Hz.
-- Próba w ciemno: 3 pojedyncze, 3 podwójne i 2 potrójne rozpoznane bezbłędnie.
+- Próba w ciemno: 3 pojedyncze, 3 podwójne i 2 potrójne rozpoznane bezbłędnie. Dwie sekundy później zegar policzył jeszcze
+  jedną parę. W zapisie to dwa prawdziwe wstrząsy (1,6 g i 5 g), najpewniej poprawianie zegara na docku.
+- Klawisze głośności: z sześciu wciśnięć jedno dało pojedyncze stuknięcie, bo palec dotknął obudowy 0,8 s przed klawiszem.
 - Nocne światło włącza się i gaśnie od stuknięcia, "puk-puk" go nie rusza, odłożenie telefonu nie dało fałszywego stuknięcia.
 - Wyłącznik mikrofonu: kierunek stanu zgadza się z tym, co pokazuje fabryczny Asystent.
 

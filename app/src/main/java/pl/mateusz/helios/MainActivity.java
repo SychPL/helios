@@ -57,7 +57,6 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(action==android.view.MotionEvent.ACTION_DOWN){screensaver.interaction();boostBrightness();}
         return super.dispatchTouchEvent(event);
     }
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event){contactAt=SystemClock.uptimeMillis();return super.dispatchKeyEvent(event);}
     private boolean swallowGesture;
     private void readSystemBrightness(){
         // Snapshot Android's level before overriding a window. Never feed an override back into the next level.
@@ -340,6 +339,10 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     }
 
     // --- a knock on the casing (SPEC 0.24) ---
+    /** The volume keys sit in the casing, so pressing one shakes it. The firmware tells of them by broadcast, whoever has the screen. */
+    private final android.content.BroadcastReceiver volumeKeys=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){contactAt=SystemClock.uptimeMillis();}
+    };
     /** A finger on the screen, a key or the microphone switch shakes the casing too; one of these so shortly before a series of knocks, or during it, is what shook it. */
     private static final long CONTACT_MS=600;
     /** A phone put down starts charging within this time; the jolt often breaks the dock's contact first, and that alone takes six seconds to come back. */
@@ -629,6 +632,8 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         // the reading from before we went away says nothing about the room we came back to
         readSystemBrightness();screensaver.forget();
         if(sensors!=null&&lightSensor!=null)sensors.registerListener(light,lightSensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL);
+        android.content.IntentFilter keys=new android.content.IntentFilter("com.tonly.KEYCODE_VOLUME_UP");keys.addAction("com.tonly.KEYCODE_VOLUME_DOWN");
+        registerReceiver(volumeKeys,keys);
         android.hardware.Sensor accelerometer=sensors==null?null:sensors.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER);
         if(accelerometer!=null)sensors.registerListener(motion,accelerometer,android.hardware.SensorManager.SENSOR_DELAY_FASTEST); // 100 Hz on this clock; slower would miss one light tap in three
         if(service!=null)service.checkBluetooth();
@@ -636,6 +641,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
     @Override public void onPause(){resumed=false;childLock.cancel();updateBlink(); // no alert blink for a panel nobody can see or answer; a banner's own blink lasts its time
         if(cameraPreview!=null||(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type))))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null){sensors.unregisterListener(light);sensors.unregisterListener(motion);}
+        unregisterReceiver(volumeKeys);
         // the night clock goes away with its dimming: hiding the layer alone would leave the panel at 0.01
         screensaver.forget();dashboard.night(false);stepPhotos();brightness.reset();updateBrightness(); // the photos go too
         if(childLock.active())childLock.setVisibility(View.VISIBLE);
