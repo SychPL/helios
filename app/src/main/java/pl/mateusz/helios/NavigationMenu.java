@@ -202,7 +202,7 @@ final class NavigationMenu {
         return ()->{
             HeliosService owner=service.get();
             boolean enabled=actions.microphone(),busy=actions.busy();
-            mic.bind(enabled,true,null);
+            mic.bind(enabled,true,owner!=null&&Boolean.TRUE.equals(owner.micMuted())?I18n.t("Wyłączony przełącznikiem na obudowie"):null);
             MenuViews.text(talk,actions.recording()?I18n.t("Zakończ mówienie"):I18n.t("Rozmowa z Nabu"));
             MenuViews.enable(talk,enabled&&(!busy||actions.recording()));
             MenuViews.text(night,busy?I18n.t("Anuluj rozmowę"):I18n.t("Zegar nocny"));
@@ -246,6 +246,7 @@ final class NavigationMenu {
         HeliosService owner=service.get();
         if(owner==null||lampPending)return;
         DockController dock=owner.dock();
+        if(Boolean.TRUE.equals(on))owner.keepLamp();
         lampPending=true;
         worker.execute(()->{
             boolean failed=false;

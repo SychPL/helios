@@ -3,6 +3,9 @@
 Rozwinięcie [SPEC 0.13](SPEC-0.13-wygaszacz.md). Wygaszacz przestaje być funkcją nocną i lokalną: tryb, czasy
 i progi przychodzą z Home Assistanta, a tłem może być pokaz slajdów z domowego magazynu zdjęć.
 
+Stan: tryby, czasy i progi działają od wydania 0.14. Pokaz zdjęć jest w wydaniu 0.25 obu projektów; wcześniej opcja w HA
+istniała, ale zegar jej nie obsługiwał. Różnice wobec planu opisuje punkt 8.
+
 ## 1. Co się zmienia wobec 0.13
 
 | | 0.13 (jest) | 0.14 (cel) |
@@ -105,3 +108,42 @@ ktoś świadomie włącza dla konkretnego pokoju, a nie zachowanie, które ma si
   tylko po świadomym włączeniu. Ten sam próg `dark_enter`, który decyduje o wejściu w tryb `dark`, decyduje
   o tym, czy tłem jest czerń czy zdjęcie - jedna liczba, dwie role, nic więcej do strojenia.
 - **Wypalenie.** Przy pokazie slajdów problem znika sam; przy czerni pozostaje jak w 0.13.
+
+## 8. Jak działa pokaz w wydaniu 0.25
+
+**Album.** Wybiera się go w opcjach zegara w HA: Ustawienia -> Urządzenia i usługi -> Helios -> Konfiguruj -> "Album ze
+zdjęciami". Lista zawiera foldery i albumy znalezione w źródłach multimediów HA; identyfikator można też wpisać ręcznie.
+Formularz pobiera próbnie jedno zdjęcie tą samą drogą, którą pójdzie zegar, i nie zapisze pokazu, który niczego by nie
+pokazał: gdy zegar nocny nie jest ustawiony na "Po każdej chwili ciszy" (`always`), gdy brakuje albumu albo gdy album jest
+pusty lub nie do odczytania.
+
+**Prośba zegara.** `GET /api/helios/screensaver/next?w=800&h=480&after=<id>`. Zegar podaje rozmiar swojego ekranu, więc
+kwadratowy panel dostaje kwadratowe zdjęcie. Identyfikator w nagłówku `X-Helios-Photo` jest skrótem: nazwy plików
+i albumów nie wychodzą z HA. Zegar jest rozpoznawany po swoim użytkowniku HA, więc nie sięgnie po album innego zegara.
+
+| Odpowiedź | Znaczenie | Zegar pyta ponownie |
+| --- | --- | --- |
+| 200 | gotowy JPEG | jedno zdjęcie naprzód |
+| 404 | pokaz wyłączony, brak albumu albo nic w nim nie da się otworzyć | po 10 minutach |
+| 503, błąd sieci | magazyn chwilowo nie odpowiada, np. HA dopiero wstaje | po 30 sekundach |
+
+**Kolejność** jest losowa, ale stała, więc album przechodzi w całości bez powtórek i wytrzymuje dodawanie i usuwanie zdjęć.
+Zegar pamięta swoje miejsce do restartu aplikacji. Listę zdjęć integracja czyta ponownie co pół godziny. Zdjęcie, którego
+nie da się otworzyć, jest do tego czasu pomijane.
+
+**Kadr.** Zdjęcie wypełnia ekran. Gdyby kadrowanie miało zabrać ponad jedną trzecią obrazu, zdjęcie jest pokazywane w całości
+na własnym rozmytym tle. Dotyczy to głównie portretów, którym zwykły kadr 5:3 obciąłby głowy.
+
+**Różnice wobec planu:**
+
+- Kryterium 5a: po zapaleniu światła zdjęcia wracają same, bez czekania na następne wejście wygaszacza. Po zgaszeniu
+  znikają od razu.
+- Pokaz działa tylko w trybie `always`. W trybie `dark` zegar nocny pojawia się wyłącznie po ciemku, a wtedy ma być czarny.
+- Zegar nocny włączony ręcznie z menu jest zawsze czarny.
+
+**Ograniczenia.** Otwierane są formaty, które zna Pillow w HA: JPEG, PNG, WebP, AVIF, GIF, TIFF. HEIC z iPhone'a leżący
+w zwykłym folderze jest pomijany. Album czytany jest z podfolderami, do 60 folderów i 5000 zdjęć.
+
+**Sprawdzenie.** Kryteria 5, 5a, 6 i 7 oraz zwalnianie pamięci (kryterium 9) przeszły na emulatorze 800x480 ze zdjęciami
+kadrowanymi kodem integracji. Droga przez widok HA, której używa Immich, ma test z podstawionym magazynem; z prawdziwym
+Immichem jej nie sprawdzono. Pokaz na fizycznym zegarze nie był jeszcze oglądany.

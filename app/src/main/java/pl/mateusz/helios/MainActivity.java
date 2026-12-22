@@ -127,6 +127,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             service.setOnDeviceLost(()->{if(voice!=null)voice.cancelFollowUp();});
             service.setDiagnostics(MainActivity.this::onEvent);
             service.setBluetoothListener(MainActivity.this::askBluetoothPermission);
+            service.setCasingListener(MainActivity.this::onCasingTap);
             askBluetoothPermission();
             service.setAppearanceListener((appearance,background)->{
                 applyScreensaverConfig(appearance.screensaver);
@@ -150,7 +151,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             });
             if(resumed)attachHa();
         }
-        @Override public void onServiceDisconnected(ComponentName name){if(service!=null){service.setMusicListener(null);service.setBannerSink(null);}service=null;attachedTo=null;}
+        @Override public void onServiceDisconnected(ComponentName name){if(service!=null){service.setMusicListener(null);service.setBannerSink(null);service.setCasingListener(null);}service=null;attachedTo=null;}
     };
     private final HaDashboardClient.Listener haListener=new HaDashboardClient.Listener(){
         private void update(Runnable action){final int generation=attachGeneration;main.post(()->{if(resumed&&attachedTo!=null&&generation==attachGeneration)action.run();});}
@@ -227,7 +228,9 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         String time=TimeText.is24Hour()?new SimpleDateFormat("HH:mm",Locale.ROOT).format(now)
             :TimeText.twelveHour(local.get(Calendar.HOUR_OF_DAY),local.get(Calendar.MINUTE),false,language); // the face fits the digits; no AM/PM, like Android's own clock
         dashboard.clock(time,weekday.substring(0,1).toUpperCase(language)+weekday.substring(1),date);
+        lampGoneOut();
         applyScreensaver();
+        stepPhotos();
         updateBrightness();
         navigation.refresh();
         refreshTrends();
@@ -290,8 +293,70 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(childLock.active())childLock.setVisibility(night?View.INVISIBLE:View.VISIBLE);
         refreshBanner(); // a banner that waited behind the night clock comes up with the panel (pkt 3.4)
         if(night)brightness.reset();
+        stepPhotos(); // the first photo is asked for now, and the last one goes with the night clock
         updateBrightness();
         onEvent(night?"screensaver_on":"screensaver_off",I18n.t("tryb=")+screensaver.mode()+" lux="+(screensaver.luxKnown()?screensaver.lux():-1));
+    }
+    // --- slideshow behind the night clock of a lit room (SPEC 0.14) ---
+    private final PhotoShow<android.graphics.Bitmap> photos=new PhotoShow<>();
+    private String photoIssue;
+    private void stepPhotos(){
+        boolean allowed=photosWanted&&resumed&&config!=null&&dashboard.nightVisible()&&screensaver.photosAllowed();
+        switch(photos.tick(android.os.SystemClock.elapsedRealtime(),allowed,photoSeconds*1000L)){
+            case FETCH:fetchPhoto(photos.request(),photos.lastId());break;
+            case SHOW:dashboard.nightPhoto(photos.current(),photoDim);break;
+            case CLEAR:dashboard.nightPhoto(null,0);break;
+            default:break;
+        }
+    }
+    /** Image tiles rest behind the night clock, so the slideshow borrows their threads. A failure is a line in the log, never a word on the night clock. */
+    private void fetchPhoto(int asked,String after){
+        final JSONObject conn=config;final int w=dashboard.getWidth(),h=dashboard.getHeight();
+        tilePictures.execute(()->{
+            HeliosService.Photo photo=null;String failure=null;
+            try{photo=HeliosService.fetchPhoto(conn,HeliosService.photoPath(after,w,h),Math.max(w,h),25_000);}catch(Exception e){failure=String.valueOf(e.getMessage());} // HA may have to read a whole album first
+            final HeliosService.Photo result=photo;final String why=failure;
+            main.post(()->{
+                if(isDestroyed()||!photos.mine(asked))return;
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(result==null)photos.failed(now,"http_404".equals(why)?PhotoShow.NO_ALBUM_MS:PhotoShow.RETRY_MS); // 404 = no album chosen, or an integration without the slideshow
+                else photos.arrived(result.bitmap,result.id,now);
+                if(!java.util.Objects.equals(why,photoIssue)){photoIssue=why;onEvent("photo",why==null?"ok":"failed "+why);}
+                stepPhotos();
+            });
+        });
+    }
+
+    // --- a knock on the casing (SPEC 0.24) ---
+    private boolean lampSwitching;
+    /** HA has heard of it already; here is only what depends on what the screen shows. Behind another app nothing on it is ours. */
+    private void onCasingTap(){
+        if(!resumed||service==null)return;
+        long now=android.os.SystemClock.elapsedRealtime();boolean night=dashboard.nightVisible();
+        BannerModel.Banner banner=banners.current(now);
+        if(banner!=null&&!banner.blink&&!banners.visible(now,night))banner=null; // it waits for someone to wake the screen: nobody has seen it yet
+        CasingTap.Action action=CasingTap.decide(banner!=null||service.dock().blinking(),night,(screensaver.dark()||screensaver.manual())&&service.dock().unavailable()==null);
+        onEvent("casing_tap",action.name().toLowerCase(Locale.ROOT));
+        if(action==CasingTap.Action.SILENCE){
+            if(banner!=null)banners.dismiss(banner.id);
+            silenceBlink();refreshBanner();
+        }else if(action==CasingTap.Action.LAMP&&!lampSwitching){
+            screensaver.lampOn();lampSwitching=true; // before the light reaches our own sensor
+            service.toggleLamp(lit->{lampSwitching=false;if(!lit)screensaver.lampOut(android.os.SystemClock.elapsedRealtime());});
+        }
+    }
+    /** Put out by HA, the menu or its own time limit: the sensor speaks for the room again. */
+    private void lampGoneOut(){
+        if(screensaver.lampLit()&&!lampSwitching&&service!=null&&!Boolean.TRUE.equals(service.dock().ledOn()))screensaver.lampOut(android.os.SystemClock.elapsedRealtime());
+    }
+    /** "Wycisz lampkę" (SPEC 0.20 pkt 4c), from the list or by a knock: the occurrences blinking now stay quiet, a new one blinks again. */
+    private void silenceBlink(){
+        if(spec==null)return;
+        Map<String,Long> now=AlertsModel.blinkingNow(spec.allItems(),states,live,silencedBlinks);
+        if(now.isEmpty())return;
+        silencedBlinks.putAll(now);
+        onEvent("lamp_silenced",String.join(",",now.keySet()));
+        renderDashboard(); // the lamp stops now, not at the next HA delta
     }
     /** Leaves the night clock now: a touch, the wake word, anything that owes the user a visible panel. */
     private void wakePanel(){screensaver.interaction();applyScreensaver();boostBrightness();}
@@ -540,7 +605,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(cameraPreview!=null||(panel!=null&&panelItem!=null&&("climate".equals(panelItem.type)||"alerts".equals(panelItem.type))))closePanel(); // SPEC 0.20: the list too, its timers with it // SPEC 0.19: the thermostat panel goes with the app, its unsent draft dropped
         if(sensors!=null)sensors.unregisterListener(light);
         // the night clock goes away with its dimming: hiding the layer alone would leave the panel at 0.01
-        screensaver.forget();dashboard.night(false);brightness.reset();updateBrightness();
+        screensaver.forget();dashboard.night(false);stepPhotos();brightness.reset();updateBrightness(); // the photos go too
         if(childLock.active())childLock.setVisibility(View.VISIBLE);
         refreshBanner(); // hides the window, keeps its end (and the end of its blink) armed; back on resume if its time has not run out
         detachHa();stopWake();main.removeCallbacks(tick);if(voice!=null)voice.cancel();super.onPause();}
@@ -549,7 +614,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         // the service outlives this activity: a listener left behind holds the old view and its bitmaps
         if(service!=null){
             service.setMusicListener(null);service.setAppearanceListener(null);service.setDiagnostics(null);
-            service.setBluetoothListener(null);service.setOnDeviceLost(null);service.setOnDeviceChanged(null);
+            service.setBluetoothListener(null);service.setCasingListener(null);service.setOnDeviceLost(null);service.setOnDeviceChanged(null);
             service.setOnConnectionChanged(null);service.setOnAuthInvalid(null);service.setOnChannelIssue(null);service.setOnStatus(null);
         }
         detachHa();try{unbindService(serviceConnection);}catch(IllegalArgumentException ignored){}stopWake();if(voice!=null)voice.cancel();audio.shutdown();network.shutdownNow();bannerPictures.shutdownNow();tilePictures.shutdownNow();diagnostics.shutdown();super.onDestroy();}
@@ -570,6 +635,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
         if(config==null||config.optBoolean("auth_invalid",false)){connect();return;}
         if(busy){if(recording)voice.finishSpeech();else voice.cancel();return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestMicrophone(1);return;}
+        if(service!=null&&Boolean.TRUE.equals(service.micMuted()))toast(I18n.t("Mikrofon wyłączony przełącznikiem na obudowie")); // told, not refused: flipping it now is enough to be heard
         startVoice();
     }
     // Android drops a second request if a permission dialog is already open.
@@ -817,13 +883,7 @@ public final class MainActivity extends Activity implements AssistClient.Listene
             public boolean live(){return live;}
             public Map<String,AlertsModel.OffState> offs(){return alertOffs.computeIfAbsent(item.id,k->new HashMap<>());}
             public boolean blinking(){return spec!=null&&AlertsModel.blink(spec.allItems(),states,live,silencedBlinks);}
-            public void silenceBlink(){
-                if(spec==null)return;
-                Map<String,Long> now=AlertsModel.blinkingNow(spec.allItems(),states,live,silencedBlinks);
-                silencedBlinks.putAll(now);
-                onEvent("lamp_silenced",String.join(",",now.keySet()));
-                renderDashboard(); // the lamp stops now, not at the next HA delta
-            }
+            public void silenceBlink(){MainActivity.this.silenceBlink();}
             public String act(DashboardSpec.Source src,java.util.function.Consumer<String> done){
                 HaDashboardClient client=ha();
                 String why=AlertsModel.actionBlock(src,states,live&&client!=null);

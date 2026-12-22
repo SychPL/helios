@@ -17,7 +17,9 @@ public final class DashboardView extends FrameLayout {
     public interface Actions { void onTap(DashboardSpec.Item item); }
     static final int WIDTH=800,HEIGHT=480,BAR=52,GAP=8;
     private final TextView brand,status;
-    private final LinearLayout nightLayer;private final TextView nightTime,nightDate;
+    private final FrameLayout nightLayer;private final TextView nightTime,nightDate;
+    /** SPEC 0.14: the photo on screen and the one dissolving in over it; empty means the plain black night. */
+    private final ImageView nightPhoto,nightNext;private final View nightDim;
     private final ImageView connection,backdrop;
     private final View dimLayer,bar;
     private boolean photo;
@@ -74,15 +76,19 @@ public final class DashboardView extends FrameLayout {
         overlay=new MusicOverlay(context,sans,mono);addView(overlay);
         // Night clock (SPEC 0.13): a lid over everything, not a separate screen - the panel keeps its state
         // underneath and comes back the moment the policy says so.
-        nightLayer=new LinearLayout(context);nightLayer.setOrientation(LinearLayout.VERTICAL);
-        nightLayer.setGravity(Gravity.CENTER);nightLayer.setBackgroundColor(0xFF000000);nightLayer.setVisibility(GONE);
+        nightLayer=new FrameLayout(context);nightLayer.setBackgroundColor(0xFF000000);nightLayer.setVisibility(GONE);
+        nightPhoto=new ImageView(context);nightNext=new ImageView(context);
+        for(ImageView v:new ImageView[]{nightPhoto,nightNext}){v.setScaleType(ImageView.ScaleType.CENTER_CROP);v.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);nightLayer.addView(v,new LayoutParams(-1,-1));}
+        nightDim=new View(context);nightDim.setBackgroundColor(0xFF000000);nightDim.setVisibility(GONE);nightLayer.addView(nightDim,new LayoutParams(-1,-1));
+        LinearLayout nightText=new LinearLayout(context);nightText.setOrientation(LinearLayout.VERTICAL);nightText.setGravity(Gravity.CENTER);
+        nightLayer.addView(nightText,new LayoutParams(-1,-1));
         nightTime=new TextView(context);nightTime.setTypeface(mono);nightTime.setTextColor(NIGHT_TEXT);nightTime.setIncludeFontPadding(false);
         nightDate=new TextView(context);nightDate.setTypeface(sans);nightDate.setTextColor(NIGHT_MUTED);nightDate.setIncludeFontPadding(false);
         // the text views span the width and centre their own text: gravity on the column alone leaves the
         // digits pinned to the left once a view ends up as wide as the screen
         nightTime.setGravity(Gravity.CENTER);nightDate.setGravity(Gravity.CENTER);
-        nightLayer.addView(nightTime,new LinearLayout.LayoutParams(-1,-2));
-        nightLayer.addView(nightDate,new LinearLayout.LayoutParams(-1,-2));
+        nightText.addView(nightTime,new LinearLayout.LayoutParams(-1,-2));
+        nightText.addView(nightDate,new LinearLayout.LayoutParams(-1,-2));
         addView(nightLayer,new LayoutParams(-1,-1));
         applyTheme();connected(false);
     }
@@ -95,6 +101,23 @@ public final class DashboardView extends FrameLayout {
         else nightLayer.setVisibility(GONE);
     }
     public boolean nightVisible(){return nightLayer.getVisibility()==VISIBLE;}
+    static final long DISSOLVE_MS=500;
+    /**
+     * SPEC 0.14: the photo behind the night clock of a lit room, null for black. It dissolves in over the previous one, which is let
+     * go of right after: two pictures at most. The clock turns white with a soft shadow, because dimming alone loses it on a bright sky.
+     */
+    void nightPhoto(android.graphics.Bitmap bitmap,int dimPercent){
+        boolean photo=bitmap!=null;
+        nightNext.animate().cancel();nightNext.setAlpha(1f);nightNext.setImageBitmap(null);
+        if(!photo||!nightVisible())nightPhoto.setImageBitmap(bitmap); // nobody watches a dissolve behind the panel, and black comes at once
+        else{
+            nightNext.setAlpha(0f);nightNext.setImageBitmap(bitmap);
+            nightNext.animate().alpha(1f).setDuration(DISSOLVE_MS).withEndAction(()->{nightPhoto.setImageBitmap(bitmap);nightNext.setImageBitmap(null);}).start();
+        }
+        nightDim.setAlpha(dimPercent/100f);nightDim.setVisibility(photo?VISIBLE:GONE);
+        nightTime.setTextColor(photo?0xFFFFFFFF:NIGHT_TEXT);nightDate.setTextColor(photo?0xFFFFFFFF:NIGHT_MUTED);
+        for(TextView v:new TextView[]{nightTime,nightDate})if(photo)v.setShadowLayer(12*scale,0,2*scale,0xB3000000);else v.setShadowLayer(0,0,0,0);
+    }
     public MusicOverlay musicOverlay(){return overlay;}
     /** Background photo already cropped to 800x480 (or null for the theme colour) with its black dim in percent; layout untouched (SPEC 0.8b pkt 6). */
     public void setBackdrop(android.graphics.Bitmap bitmap,int dimPercent){

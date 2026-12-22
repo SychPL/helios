@@ -8,7 +8,9 @@ Zegar łączy się z HA jednym gniazdem WebSocket (tym samym, co dashboard) i re
 | `sensor.*_stan_glosu` | idle / listening / processing / responding / error z `AssistClient` |
 | `sensor.*_wersja_docka` (diagnostyczny) | `padVersion` z listenera OEM |
 | `binary_sensor.*_dock_podlaczony` | listener połączenia docka; `unknown` do pierwszego zdarzenia |
-| `binary_sensor.*_ladowanie_telefonu` | listener ładowania; niedostępny bez docka |
+| `binary_sensor.*_ladowanie_telefonu` | listener ładowania; niedostępny bez docka; koniec liczy się po 5 s, więc przerwy pada nie są widoczne (0.25) |
+| `binary_sensor.*_mikrofon_wylaczony_przelacznikiem` | wyłącznik na obudowie; niedostępny, gdy zegar go nie zna (0.25) |
+| `event.*_stukniecie_w_obudowe` | stuknięcie w obudowę jako `single_press`; [SPEC 0.24](SPEC-0.24-obudowa.md) (0.25) |
 | `light.*_lampka_docka` | `isLedOn` z OEM; jasność = ostatnia przyjęta nastawa 1-10 |
 | `number.*_glosnosc_urzadzenia` | `STREAM_MUSIC` 0-100 %, odczyt co 3 s |
 
@@ -32,6 +34,9 @@ Ponowne parowanie tego samego zegara (**HELIOS → Łączność → Paruj z HA**
 - Polecenia czekają na `helios/result` do 10 s; brak odpowiedzi to błąd usługi, nie ponowienie. Druga komenda dla tego samego zasobu (lampka albo głośność) w trakcie pierwszej dostaje `busy`.
 - Music Assistant zainstalowane jako add-on nie pozwala integracji wystawić tokena dla zegara (HA jest tam użytkownikiem systemowym). W **Ustawienia → Urządzenia i usługi → Helios → Konfiguruj** wklej wtedy raz token MA (Music Assistant → Ustawienia → Tokeny) w pole **Token Music Assistant dla zegara**; integracja go nie weryfikuje i nigdy nie unieważnia, a zmiana pola odświeża muzykę przy najbliższym połączeniu zegara.
 - Token zegara należy do jego własnego użytkownika systemowego HA (grupa użytkowników, bez administratora, tylko z sieci lokalnej); zegary parowane przed 0.10 nadal używają tokena konta, którym je sparowano.
+
+- Pokaz zdjęć przy świetle (0.25): w **Konfiguruj** ustaw **Zegar nocny** na "Po każdej chwili ciszy", włącz **Pokaz zdjęć przy świetle** i wybierz **Album ze zdjęciami**. Zegar pokaże wszystko, co jest w tym albumie i jego podfolderach. Szczegóły: [SPEC 0.14](SPEC-0.14-wygaszacz-zdjecia.md), punkt 8.
+- Czujnik światła wysyła zmianę dopiero od jednej dziesiątej poprzedniej wartości (0.25). W ciemności liczy się każdy luks.
 
 ## Lokalnie na zegarze
 

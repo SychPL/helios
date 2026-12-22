@@ -23,6 +23,9 @@ final class ScreensaverPolicy {
     private int enter=DEFAULT_ENTER,exit=DEFAULT_EXIT;
     private boolean dark,luxKnown,active,manual;
     private long eligibleSince=NEVER;
+    /** After the lamp goes out the sensor needs a moment before its reading is the room's again. */
+    static final long SETTLE_MS=3_000L;
+    private boolean lamp;private long settledAt=NEVER;
 
     ScreensaverPolicy(){this(IDLE_MS,MIN_AWAKE_MS);}
     ScreensaverPolicy(long idleMs,long minAwakeMs){this.idleMs=idleMs;this.minAwakeMs=minAwakeMs;}
@@ -41,7 +44,7 @@ final class ScreensaverPolicy {
     private void relatch(){if(lastLux<=enter)dark=true;else if(lastLux>=exit)dark=false;}
 
     /** A reading from the light sensor. Until the first one arrives the room is "unknown", never "dark". */
-    void lux(int lux){lastLux=lux;luxKnown=true;relatch();}
+    void lux(int lux){lastLux=lux;luxKnown=true;if(!lampHeld())relatch();}
     boolean luxKnown(){return luxKnown;}
     int lux(){return lastLux;}
     boolean dark(){return luxKnown&&dark;}
@@ -53,7 +56,17 @@ final class ScreensaverPolicy {
      * A touch, or the wake word. Clearing the stamp is the whole guarantee: the next quiet moment starts a
      * fresh wait of {@code max(IDLE, MIN_AWAKE)}, so the panel stays up at least that long after a finger.
      */
-    void interaction(){eligibleSince=NEVER;active=false;manual=false;}
+    void interaction(){eligibleSince=NEVER;active=false;manual=false;lamp=false;settledAt=NEVER;}
+
+    /**
+     * SPEC 0.24: a knock on the casing lit the dock lamp behind the night clock. Its light falls on our own sensor, so until it is
+     * out and the sensor has settled the reading says nothing about the room, and the night clock stays.
+     */
+    void lampOn(){if(active){lamp=true;settledAt=NEVER;}}
+    void lampOut(long now){if(lamp){lamp=false;settledAt=now+SETTLE_MS;}}
+    boolean lampLit(){return lamp;}
+    /** The lamp is lit by a knock, or was a moment ago. */
+    boolean lampHeld(){return lamp||settledAt!=NEVER;}
 
     /** One night clock session. Leave HA's mode, brightness thresholds and idle delay intact. */
     void nightNow(){manual=true;eligibleSince=NEVER;}
@@ -66,6 +79,8 @@ final class ScreensaverPolicy {
      */
     boolean update(long now,boolean blocked){
         if(blocked){interaction();return false;}
+        if(settledAt!=NEVER&&now>=settledAt){settledAt=NEVER;if(luxKnown)relatch();} // what the sensor says now is the room
+        if(lampHeld()){active=true;return true;}
         if(manual){active=true;return true;}
         if(!environmentAllows()){eligibleSince=NEVER;active=false;return false;}
         if(eligibleSince==NEVER)eligibleSince=now;

@@ -139,4 +139,52 @@ public class ScreensaverPolicyTest {
         assertTrue(policy.thresholds(20,40));     // a brighter room now counts as dark
         assertTrue(policy.dark());
     }
+
+    // --- the dock lamp lit by a tap on the casing (SPEC 0.24) ---
+    @Test public void ourOwnLampDoesNotEndTheNightClock(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.lampOn();
+        policy.lux(25);                           // the dock lamp shines on our own sensor
+        assertTrue(run(10*IDLE,false));
+        policy.lampOut(now);
+        policy.lux(25);                           // a last reading of the lamp
+        assertTrue(run(TICK,false));
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        assertTrue(policy.dark());
+    }
+
+    @Test public void aRoomLitMeanwhileWakesThePanelOnceTheLampIsOut(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.lampOn();
+        policy.lux(60);                           // the lamp, or the ceiling light: we cannot tell yet
+        assertTrue(run(IDLE,false));
+        policy.lampOut(now);
+        assertTrue(run(ScreensaverPolicy.SETTLE_MS-TICK,false));
+        assertFalse(run(2*TICK,false));
+    }
+
+    @Test public void aTouchOrAWarningEndsTheLampsHoldToo(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.lampOn();
+        policy.interaction();
+        assertFalse(policy.lampHeld());
+        policy.lux(25);
+        assertFalse(run(0,false));
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.lampOn();
+        assertFalse(run(0,true));
+        assertFalse(policy.lampHeld());
+    }
+
+    @Test public void theLampHoldsOnlyANightClockThatIsAlreadyThere(){
+        policy.lux(0);
+        policy.lampOn();
+        assertFalse(policy.lampHeld());
+        assertFalse(run(TICK,false));
+    }
 }

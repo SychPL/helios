@@ -574,5 +574,7 @@
   "Ostatni pakiet BLE · %s temu": "Last BLE packet · %s ago",
   "Menu i dotyk": "Menu & touch",
   "Jasność pulpitu": "Dashboard",
-  "Minimalna jasność menu i po dotknięciu": "Minimum brightness in menus and on touch"
+  "Minimalna jasność menu i po dotknięciu": "Minimum brightness in menus and on touch",
+  "Wyłączony przełącznikiem na obudowie": "Off by the switch on the casing",
+  "Mikrofon wyłączony przełącznikiem na obudowie": "The microphone is off by the switch on the casing"
 }
