@@ -76,6 +76,7 @@ wrzucałby wygaszacz natychmiast, w środku zdania.
 - Bez przesuwania treści przeciw wypaleniu. Ekran jest IPS, ryzyka nie potwierdza żaden pomiar, a poprawne
   przesuwanie w granicach ekranu to nie jedna linijka. Wraca do rozważenia, jeśli wypalenie kiedyś wystąpi.
 - W trybie ciemności i po ręcznym wybraniu zegara nocnego jasność okna schodzi do `0.01`.
+- **Od wersji 0.25** zegar nocny wybrany ręcznie włącza się także przy ostrzeżeniach, które już są na ekranie: kto go wybiera, ten je widział. Panel wraca przy nowym ostrzeżeniu.
   Tryb pokazu zdjęć zachowuje jasność systemową.
 - **Od wersji 0.24.1** o jasności okna decyduje `ScreenBrightness`. Zegar nocny ma pierwszeństwo
   i zeruje licznik dotyku. Aktywny pulpit korzysta z ustawienia Androida (`Auto`) albo ze stałego

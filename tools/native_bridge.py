@@ -42,7 +42,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.allowed():return self.send_error(403)
         if self.path in (route+'/helios.apk', '/helios.apk'):
             version=re.search(r"versionName\s+'([^']+)'",(ROOT/'app/build.gradle').read_text(encoding='utf-8')).group(1)
-            self.send((ROOT/'app/build/outputs/apk/debug/app-debug.apk').read_bytes(),'application/vnd.android.package-archive','helios-'+version+'.apk');print('APK '+version+' delivered',flush=True)
+            self.send((ROOT/'app/build/outputs/apk/release/app-release.apk').read_bytes(),'application/vnd.android.package-archive','helios-'+version+'.apk');print('APK '+version+' delivered',flush=True)
         elif self.path==route+'/install.dex':self.send((ROOT/'.local/helios-installer/classes.dex').read_bytes())
         else:self.send_error(404)
     def do_POST(self):

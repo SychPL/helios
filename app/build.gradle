@@ -8,8 +8,13 @@ android {
         applicationId 'pl.mateusz.helios'
         minSdk 27
         targetSdk 29
-        versionCode 51
-        versionName '0.24.1'
+        versionCode 52
+        versionName '0.25.0'
+    }
+    buildTypes {
+        // What GitHub Releases carry since 0.25. It is signed with the key of every version before it, so clocks update in place,
+        // and unlike the debug build it is not debuggable: nobody with ADB reads the Home Assistant token out of the app's data.
+        release { signingConfig signingConfigs.debug }
     }
     testOptions { unitTests.returnDefaultValues = true } // android.content.Intent in the JVM updater tests
     lint { disable 'ExpiredTargetSdkVersion' } // a sideloaded launcher for one Android 10 device, never Google Play; targetSdk stays 29 on purpose
@@ -28,32 +33,33 @@ dependencies {
 
 // A signed APK can still be missing its assets. Verify the archive that users
 // install, including after an incremental build with nothing to recompile.
-def verifyDebugApk = tasks.register('verifyDebugApk') {
-    dependsOn 'packageDebug'
-    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
-    def assets = fileTree('src/main/assets')
-    def withNativeEngine = !android.sourceSets.main.jniLibs.srcDirs.empty
-    inputs.file(apk)
-    inputs.files(assets)
-    doLast {
-        new java.util.zip.ZipFile(apk.get().asFile).withCloseable { archive ->
-            def required = ['assets/Geist.ttf', 'assets/GeistMono.ttf',
-                            'assets/materialdesignicons-webfont.ttf', 'assets/mdi-codepoints.txt',
-                            'assets/wakeword/okay_nabu.tflite', 'assets/i18n/en.json', 'assets/i18n/de.json']
-            if (withNativeEngine) required.add('lib/armeabi-v7a/libmicrowakeword.so')
-            required.each { path ->
-                if (!archive.getEntry(path)?.size) throw new GradleException("Missing or empty APK file: $path")
-            }
-            assets.visit { source ->
-                if (source.directory) return
-                def path = 'assets/' + source.relativePath.pathString
-                def entry = archive.getEntry(path)
-                if (entry == null || !Arrays.equals(source.file.bytes, archive.getInputStream(entry).bytes)) {
-                    throw new GradleException("Missing or stale APK asset: $path")
+['debug', 'release'].each { type ->
+    def verify = tasks.register("verify${type.capitalize()}Apk") {
+        dependsOn "package${type.capitalize()}"
+        def apk = layout.buildDirectory.file("outputs/apk/$type/app-${type}.apk")
+        def assets = fileTree('src/main/assets')
+        def withNativeEngine = !android.sourceSets.main.jniLibs.srcDirs.empty
+        inputs.file(apk)
+        inputs.files(assets)
+        doLast {
+            new java.util.zip.ZipFile(apk.get().asFile).withCloseable { archive ->
+                def required = ['assets/Geist.ttf', 'assets/GeistMono.ttf',
+                                'assets/materialdesignicons-webfont.ttf', 'assets/mdi-codepoints.txt',
+                                'assets/wakeword/okay_nabu.tflite', 'assets/i18n/en.json', 'assets/i18n/de.json']
+                if (withNativeEngine) required.add('lib/armeabi-v7a/libmicrowakeword.so')
+                required.each { path ->
+                    if (!archive.getEntry(path)?.size) throw new GradleException("Missing or empty APK file: $path")
+                }
+                assets.visit { source ->
+                    if (source.directory) return
+                    def path = 'assets/' + source.relativePath.pathString
+                    def entry = archive.getEntry(path)
+                    if (entry == null || !Arrays.equals(source.file.bytes, archive.getInputStream(entry).bytes)) {
+                        throw new GradleException("Missing or stale APK asset: $path")
+                    }
                 }
             }
         }
     }
+    tasks.matching { it.name == "assemble${type.capitalize()}" }.configureEach { dependsOn verify }
 }
-
-tasks.matching { it.name == 'assembleDebug' }.configureEach { dependsOn verifyDebugApk }

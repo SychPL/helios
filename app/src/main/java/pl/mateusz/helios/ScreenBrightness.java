@@ -4,7 +4,7 @@ package pl.mateusz.helios;
 final class ScreenBrightness {
     static final String PANEL_KEY="panel_brightness",TOUCH_KEY="touch_brightness";
     static final int DEFAULT_TOUCH=40,MIN_TOUCH=20,STEP=5;
-    static final float SYSTEM=-1f,NIGHT=.01f;
+    static final float SYSTEM=-1f,NIGHT=.01f,LIGHT=.6f; // LIGHT = the screen as a night light after a knock
     static final long TOUCH_MS=15_000L;
     private long until;
     private int panel,minimum=DEFAULT_TOUCH;

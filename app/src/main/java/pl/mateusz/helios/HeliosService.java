@@ -31,6 +31,7 @@ public final class HeliosService extends Service {
     private HeliosDeviceClient device;
     private BluetoothProxy bluetooth; // SPEC 0.23: one per service; its connections belong to the current channel
     private DockController dock;
+    private MicSwitch micSwitch;
     private DeviceVolume volume;
     private volatile String voiceState="idle",deviceId;
     private volatile Integer lux; // null until the light sensor speaks: "unknown" is not "dark"
@@ -106,6 +107,7 @@ public final class HeliosService extends Service {
             public void onChanged(){publish();}
             public void onDiagnostic(String event,String detail){if(diagnostics!=null)diagnostics.accept(event,detail);}
         });dock.start();
+        micSwitch=new MicSwitch(this,()->{diag("mic_switch","muted="+micSwitch.muted());publish();});micSwitch.start();
         volume=new DeviceVolume(this,v->publish());volume.addListener(v->{if(!settingVolume)reportPlayerState();});volume.start();
         audioManager=(AudioManager)getSystemService(Context.AUDIO_SERVICE);
         direct=new DirectAudio(main,audioManager,()->{publishMusic();publish();});
@@ -121,7 +123,7 @@ public final class HeliosService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){return START_STICKY;}
     @Override public IBinder onBind(Intent intent){return binder;}
-    @Override public void onDestroy(){stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){micSwitch.stop();stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
     /** Last scanner status for the menu and the HA diagnostic sensor. */
     String bluetoothState(){return bluetooth==null?"waiting":bluetooth.state();}
     long bluetoothPacketAgeMs(){return bluetooth==null?-1:bluetooth.packetAgeMs();}
@@ -149,7 +151,12 @@ public final class HeliosService extends Service {
      * The room's light level, as the clock's own sensor reports it. The sensor is on-change, so this is called
      * only when the room actually changes; publishing is guarded by the telemetry fingerprint anyway.
      */
-    void setLux(int value){if(lux==null||lux!=value){lux=value;publish();}}
+    void setLux(int value){if(Telemetry.lightChanged(lux,value)){lux=value;publish();}}
+    /** The switch on the casing: true = no app hears anything, null = unknown. */
+    Boolean micMuted(){return micSwitch==null?null:micSwitch.muted();}
+    long micFlippedAt(){return micSwitch==null?0:micSwitch.changedAt();}
+    /** SPEC 0.24: the panel felt knocks on the casing; HA hears of every series. */
+    void knocked(int count){if(device!=null)device.tap(count);}
     /** One short flash of the dock lamp when the clock starts listening for a command; a lit lamp winks off instead. Errors are ignored: the lamp is a hint, not a gate. */
     private void blinkLamp(){
         network.execute(()->{
@@ -231,14 +238,24 @@ public final class HeliosService extends Service {
      * SPEC 0.22: the picture HA serves for an image or camera entity, shrunk while decoding. Origin from the pairing only, the
      * path from a validated entity id only, the token in the header only - never in a URL or a log line. Throws with a short code.
      */
-    static android.graphics.Bitmap fetchPicture(JSONObject conn,String path,int maxSide) throws java.io.IOException {
+    static android.graphics.Bitmap fetchPicture(JSONObject conn,String path,int maxSide) throws java.io.IOException {return fetchPhoto(conn,path,maxSide,8000).bitmap;}
+    /** A picture and, for the slideshow, the opaque id HA knows it by; null for every other picture. */
+    static final class Photo {final android.graphics.Bitmap bitmap;final String id;Photo(android.graphics.Bitmap bitmap,String id){this.bitmap=bitmap;this.id=id;}}
+    /** SPEC 0.14: where HA serves the next photo of the album, cut to this very screen; after = the last one shown, so it is not repeated. */
+    static String photoPath(String after,int width,int height){
+        return "/api/helios/screensaver/next?w="+width+"&h="+height+(after!=null&&after.matches("[a-f0-9]{1,64}")?"&after="+after:"");
+    }
+    /** HA has no photo for this clock: the slideshow is off, no album is chosen or nothing in it opens. A 404 without this mark is an HA still starting, or one without the slideshow. */
+    static final String NO_PHOTO="no_photo";
+    static Photo fetchPhoto(JSONObject conn,String path,int maxSide,int readTimeoutMs) throws java.io.IOException {
         java.net.HttpURLConnection c=null;
         try{
             java.net.URI origin=java.net.URI.create(conn.optString("url",""));
             c=(java.net.HttpURLConnection)new java.net.URL(origin.getScheme()+"://"+origin.getRawAuthority()+path).openConnection();
-            c.setConnectTimeout(5000);c.setReadTimeout(8000);c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(5000);c.setReadTimeout(readTimeoutMs);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization","Bearer "+conn.optString("token",""));
-            int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("http_"+code);
+            int code=c.getResponseCode();String id=c.getHeaderField("X-Helios-Photo");
+            if(code!=200)throw new java.io.IOException("none".equals(id)?NO_PHOTO:"http_"+code);
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
             try(java.io.InputStream in=c.getInputStream()){
                 byte[] chunk=new byte[16384];int n;
@@ -246,7 +263,7 @@ public final class HeliosService extends Service {
             }
             android.graphics.Bitmap bitmap=decodeScaled(out.toByteArray(),maxSide);
             if(bitmap==null)throw new java.io.IOException("not_an_image");
-            return bitmap;
+            return new Photo(bitmap,id);
         }catch(IllegalArgumentException e){throw new java.io.IOException("bad_url");}
         finally{if(c!=null)c.disconnect();}
     }
@@ -614,7 +631,7 @@ public final class HeliosService extends Service {
     private void stopHa(){if(direct!=null)direct.stop();if(device!=null){device.stop();device=null;}if(ha!=null){ha.stop();ha=null;}deviceId=null;}
     private Telemetry telemetry(){
         MusicSession.Ui ui=musicUi();
-        return new Telemetry(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,voiceState,dock.dockConnected(),dock.charging(),dock.ledOn(),dock.ledBrightness(),dock.padVersion(),volume.percent(),(SystemClock.elapsedRealtime()-startedAt)/1000,direct.active()?direct.state():ui==MusicSession.Ui.PLAYING?"playing":ui==MusicSession.Ui.PAUSED?"paused":"none",lux,bluetoothState(),direct.title());
+        return new Telemetry(BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE,voiceState,dock.dockConnected(),dock.charging(),dock.ledOn(),dock.ledBrightness(),dock.padVersion(),volume.percent(),(SystemClock.elapsedRealtime()-startedAt)/1000,direct.active()?direct.state():ui==MusicSession.Ui.PLAYING?"playing":ui==MusicSession.Ui.PAUSED?"paused":"none",lux,bluetoothState(),direct.title(),micMuted());
     }
     /** Allowlisted hardware commands from HA; the caller already validated names and argument ranges. */
     private String execute(String command,JSONObject args) throws Exception {

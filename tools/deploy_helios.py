@@ -24,7 +24,7 @@ CLOCK_IP = _clock_ip()
 ROOT=Path(__file__).resolve().parents[1]
 token=re.findall(r'TOKEN="([A-Za-z0-9]+)"',(ROOT.parent/'docs/SSH-HOWTO.md').read_text(encoding='utf-8'))[0]
 route=json.loads((ROOT/'.local/bridge.json').read_text(encoding='utf-8-sig'))['route']
-apk=ROOT/'app/build/outputs/apk/debug/app-debug.apk'
+apk=ROOT/'app/build/outputs/apk/release/app-release.apk'
 digest=hashlib.sha256(apk.read_bytes()).hexdigest()
 query=urllib.parse.urlencode(dict(token=token,url=route+'/install.dex',entry='pl.mateusz.plugin.HeliosInstall',arg=route+'/helios.apk|'+digest))
 result=urllib.request.urlopen('http://'+CLOCK_IP+':8555/agent/dex?'+query,timeout=45).read().decode().replace(token,'[REDACTED]')

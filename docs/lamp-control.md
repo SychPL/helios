@@ -79,6 +79,8 @@ Według raportu źródłowego na OTA 627 potwierdzono kolejno: połączenie z us
 
 ## Relacja z dashboardem i Home Assistant
 
+**Lampki nie wolno wiązać ze stuknięciem w obudowę.** Sprawdzono to na zegarze 2026-12-22: uderzenie zrywa styki USB między zegarem a dockiem, usługa fabryczna gubi wtedy każde polecenie bez zgłoszenia błędu (`getState` zwraca `-1`) i odzyskuje dock dopiero po około 6 s. Lampka zapalała się z opóźnieniem albo wcale, a zapalonej nie dało się zgasić. Stuknięcie w nocy zapala więc światło na ekranie ([SPEC 0.24](SPEC-0.24-obudowa.md)). Sterowanie z HA i z menu działa bez zmian.
+
 Sterowanie lampką jest lokalną możliwością sprzętową Heliosa. Nie oznacza automatycznie, że lampka jest encją Home Assistant ani że została zaakceptowana jako siódmy typ elementu pierwszego etapu dashboardu 0.5.
 
 Użytkownik wybrał most Helios–HA eksponujący lampkę i ładowanie jako encje. Kontrakt, źródło prawdy, parowanie i obsługę nieznanych stanów opisuje [SPEC 0.7](SPEC-0.7-home-assistant-integration.md). Nadal jest to projekt do implementacji, nie część aplikacji 0.5. Nie wymaga nowego typu kafelka: lampkę można pokazać istniejącym typem `light`, a ładowanie typem `entity`.
@@ -100,6 +102,8 @@ Dokument źródłowy został uzupełniony 2026-09-15 o wynik testu na żywym urz
 Z dekompilacji wynika, że aplikacja OEM odpytuje `getStatus()` mikrokontrolera co 500 ms, a `status[5] == 2` lub `status[5] == 3` oznacza ładowanie. Ta wewnętrzna interpretacja nie jest jednak bezpośrednio dostępna aplikacji Helios; Helios otrzymuje callbacki listenera.
 
 W teście źródłowym telefon położono na padzie podczas 150-sekundowego nasłuchu. Zarejestrowano sekwencję `onChargeStop`, `onChargeStart`, `onChargeStop`, `onChargeStart`; krótkie przejścia odpowiadały handshake'owi pada, po którym ładowanie ustabilizowało się. Implementacja nie może więc traktować każdego pojedynczego callbacku jako trwałego stanu bez uwzględnienia kolejnych zdarzeń.
+
+Od wydania 0.25 robi to `ChargeState`. Pad, który dobija prawie pełny telefon, przerywa ładowanie co kilkadziesiąt sekund na najwyżej 1,6 s; w historii jednej nocy było 84 takich przerw, a każda trafiała do HA jako koniec i początek ładowania. Koniec liczy się teraz dopiero po 5 s bez ładowania. Początek jest zgłaszany od razu.
 
 Najważniejsze ograniczenie: po rejestracji listenera nie ma snapshotu bieżącego stanu. Jeśli Helios zacznie nasłuch już podczas trwającego ładowania i nie nastąpi kolejne przejście, stan pozostaje nieznany. UI musi odróżniać `nieznany` od `nie ładuje`; nie wolno zgadywać stanu początkowego.
 

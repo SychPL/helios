@@ -14,6 +14,13 @@ import java.nio.ByteBuffer;
 
 /** Owns the microphone only during local wake-word listening. */
 final class WakeWordListener {
+    /**
+     * How sure the model has to be. The 0.85 used until 0.24 came with the HA Android app's manifest and belongs to a newer model
+     * (okay_nabu_20241226.3) than the file both apps carry, whose own manifest says 0.97. Measured on 42 hours of Polish speech
+     * (2026-12-22): 0.85 woke the clock 13 times, 0.92 twice, 0.95 never. "Okay Nabu" itself is heard about 4 points less often from
+     * nearby and 10 from across the room. ponytail: one constant for every clock, a setting only if someone's clock turns deaf.
+     */
+    static final float CUTOFF=.95f;
     private volatile boolean stopped;
     void stop(){stopped=true;}
 
@@ -49,7 +56,7 @@ final class WakeWordListener {
                 while((n=in.read(bytes))!=-1)out.write(bytes,0,n);
                 model=ByteBuffer.allocateDirect(out.size());model.put(out.toByteArray());model.rewind();
             }
-            engine=MicroWakeWord.nativeCreate(model,16000,10,0.85f,5);
+            engine=MicroWakeWord.nativeCreate(model,16000,10,CUTOFF,5);
             if(engine==0)throw new IllegalStateException("Wake-word engine unavailable");
             if(stopped)return false;
             if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)

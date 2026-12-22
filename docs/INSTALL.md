@@ -16,9 +16,10 @@ the clock face, on the same Wi-Fi as your Home Assistant, and a Home Assistant
 instance reachable over plain HTTP or HTTPS on your LAN.
 
 **Where to get the APK:** build it yourself (see the README) or take it from the
-[releases page](https://github.com/SychPL/helios/releases/latest). The build is
-a debug build on purpose, which is also what lets `adb shell run-as` reach the
-app's private files later.
+[releases page](https://github.com/SychPL/helios/releases/latest). Since 0.25
+that is a release build: `adb shell run-as` no longer opens the app's private
+files, which hold the clock's Home Assistant token. Versions up to 0.24.1 were
+debug builds. The signing key is the same, so clocks update in place.
 
 ---
 
@@ -74,7 +75,7 @@ If the clock already has ADB over Wi-Fi - which on this device means you ran
 
 ```bash
 adb connect <clock-ip>:5555
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk   # or the APK from the releases page
 adb shell am start -n pl.mateusz.helios/.MainActivity
 ```
 
@@ -136,8 +137,8 @@ never revokes it.
 
 - **Microphone.** The first start asks for the microphone permission. The wake
   word is "Okay Nabu" and detection runs entirely on the device; nothing is
-  streamed before it fires. The clock's physical microphone switch is the mute
-  control - there is no on-screen toggle.
+  streamed before it fires. Turn listening off in the clock menu, or mute the
+  whole clock with the physical switch on its casing.
 - **Dashboard.** Until you publish a `helios` section in a Lovelace dashboard,
   the clock shows a fallback layout with just the time. See
   [ha-dashboard.md](ha-dashboard.md) for the tile schema, and `ha/` for example

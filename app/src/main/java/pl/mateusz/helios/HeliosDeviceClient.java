@@ -86,7 +86,7 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
         }catch(Exception e){ended(gen,true);}
     }
     List<String> capabilities(){
-        List<String> all=new ArrayList<>(Arrays.asList("lamp","volume","music"));
+        List<String> all=new ArrayList<>(Arrays.asList("lamp","volume","music","tap"));
         if(bluetooth!=null)all.add(BluetoothProxy.CAPABILITY);
         if(media!=null)all.add("play_media");
         return all;
@@ -174,6 +174,11 @@ final class HeliosDeviceClient implements HaDashboardClient.Listener {
         try{ha.request(new JSONObject().put("type","helios/state").put("state",now.toJson()),r->{if(!r.optBoolean("success",true))ended(gen,true);});}catch(Exception ignored){} // a refused state = the subscription is gone (SPEC 0.10 pkt 8.1)
     }
 
+    /** SPEC 0.24: knocks on the casing, told as they happen: one, or a series of two and more. With the channel down there is nobody to tell and nothing is kept; an integration older than 0.25 answers unknown_command, which is fine too. */
+    void tap(int count){
+        if(!active)return;
+        try{ha.request(new JSONObject().put("type","helios/event").put("event","tap").put("count",count),r->{});}catch(Exception ignored){}
+    }
     private void execute(int gen,JSONObject event){
         String requestId=event.optString("request_id","");String command=event.optString("command","");
         JSONObject args=event.optJSONObject("args");if(args==null)args=new JSONObject();

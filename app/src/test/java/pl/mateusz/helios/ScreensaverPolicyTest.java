@@ -139,4 +139,88 @@ public class ScreensaverPolicyTest {
         assertTrue(policy.thresholds(20,40));     // a brighter room now counts as dark
         assertTrue(policy.dark());
     }
+
+    // --- the screen as a night light after a knock on the casing (SPEC 0.24) ---
+    @Test public void ourOwnLightDoesNotEndTheNightClock(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        assertTrue(policy.light());
+        policy.lux(25);                           // the screen shines on our own sensor
+        assertTrue(run(2*IDLE,false));
+        policy.toggleLight(now);
+        assertFalse(policy.light());
+        policy.lux(25);                           // a last reading of our own light
+        assertTrue(run(TICK,false));
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        assertTrue(policy.dark());
+    }
+
+    @Test public void theLightGoesOutByItself(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        assertTrue(run(ScreensaverPolicy.LIGHT_MS-TICK,false));
+        assertTrue(policy.light());
+        assertTrue(run(2*TICK,false));
+        assertFalse("an accidental knock does not light the bedroom all night",policy.light());
+        assertTrue(run(IDLE,false));
+    }
+
+    @Test public void aRoomLitMeanwhileWakesThePanelOnceTheLightIsOut(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        policy.lux(60);                           // our own light, or the one on the ceiling: we cannot tell yet
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        assertTrue(run(ScreensaverPolicy.SETTLE_MS-TICK,false));
+        assertFalse(run(2*TICK,false));
+    }
+
+    @Test public void aKnockWhileTheSensorSettlesLightsItAgain(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);policy.toggleLight(now);policy.toggleLight(now);
+        policy.lux(25);
+        assertTrue(run(2*ScreensaverPolicy.SETTLE_MS,false));
+        assertTrue(policy.light());
+        assertTrue(policy.dark());
+    }
+
+    @Test public void aTouchOrAWarningEndsTheLight(){
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        policy.interaction();
+        assertFalse(policy.light());
+        policy.lux(25);
+        assertFalse(run(0,false));
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        assertFalse(run(0,true));
+        assertFalse(policy.light());
+    }
+
+    @Test public void newSettingsFromHomeAssistantAreNotJudgedByOurOwnLight(){
+        policy.mode(ScreensaverPolicy.Mode.ALWAYS);
+        policy.lux(0);
+        assertTrue(run(IDLE,false));
+        policy.toggleLight(now);
+        policy.lux(25);
+        assertTrue(policy.thresholds(2,7));
+        assertTrue("still the dark room, so no photo lights up in it",policy.dark());
+        assertFalse(policy.photosAllowed());
+        policy.mode(ScreensaverPolicy.Mode.OFF);
+        assertFalse("switched off is off, light or not",run(TICK,false));
+    }
+
+    @Test public void onlyANightClockThatIsAlreadyThereLightsUp(){
+        policy.lux(0);
+        policy.toggleLight(now);
+        assertFalse(policy.light());
+        assertFalse(run(TICK,false));
+    }
 }

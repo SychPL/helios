@@ -1,0 +1,21 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0" > /dev/null
+      # assembleRelease also checks the fonts, icons, wake word model and translations inside the APK. It is signed with a
+      # throwaway key here: a release for the clocks is built where the real one lives.
+      - run: ./gradlew testDebugUnitTest lintDebug assembleRelease --console=plain

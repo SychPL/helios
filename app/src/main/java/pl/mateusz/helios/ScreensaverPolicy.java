@@ -23,6 +23,11 @@ final class ScreensaverPolicy {
     private int enter=DEFAULT_ENTER,exit=DEFAULT_EXIT;
     private boolean dark,luxKnown,active,manual;
     private long eligibleSince=NEVER;
+    /** A knock can be an accident, so the light never burns all night. */
+    static final long LIGHT_MS=10*60_000L;
+    /** After it goes out the sensor needs a moment before its reading is the room's again. */
+    static final long SETTLE_MS=3_000L;
+    private long lightUntil=NEVER,settledAt=NEVER;
 
     ScreensaverPolicy(){this(IDLE_MS,MIN_AWAKE_MS);}
     ScreensaverPolicy(long idleMs,long minAwakeMs){this.idleMs=idleMs;this.minAwakeMs=minAwakeMs;}
@@ -31,7 +36,7 @@ final class ScreensaverPolicy {
     boolean thresholds(int darkEnter,int darkExit){
         if(darkEnter<0||darkExit<=darkEnter||darkExit>MAX_THRESHOLD)return false;
         enter=darkEnter;exit=darkExit;
-        if(luxKnown)relatch();
+        if(luxKnown&&!ownLight())relatch();
         return true;
     }
     int darkEnter(){return enter;}
@@ -41,7 +46,7 @@ final class ScreensaverPolicy {
     private void relatch(){if(lastLux<=enter)dark=true;else if(lastLux>=exit)dark=false;}
 
     /** A reading from the light sensor. Until the first one arrives the room is "unknown", never "dark". */
-    void lux(int lux){lastLux=lux;luxKnown=true;relatch();}
+    void lux(int lux){lastLux=lux;luxKnown=true;if(!ownLight())relatch();}
     boolean luxKnown(){return luxKnown;}
     int lux(){return lastLux;}
     boolean dark(){return luxKnown&&dark;}
@@ -53,7 +58,16 @@ final class ScreensaverPolicy {
      * A touch, or the wake word. Clearing the stamp is the whole guarantee: the next quiet moment starts a
      * fresh wait of {@code max(IDLE, MIN_AWAKE)}, so the panel stays up at least that long after a finger.
      */
-    void interaction(){eligibleSince=NEVER;active=false;manual=false;}
+    void interaction(){eligibleSince=NEVER;active=false;manual=false;lightUntil=settledAt=NEVER;}
+
+    /**
+     * SPEC 0.24: a knock turns the night clock into a night light and back. The screen then shines on our own sensor, so until it is dark
+     * again and the sensor has settled the reading says nothing about the room, and the night clock stays.
+     */
+    void toggleLight(long now){if(light())lightOut(now);else if(active)lightUntil=now+LIGHT_MS;}
+    boolean light(){return lightUntil!=NEVER;}
+    private void lightOut(long now){lightUntil=NEVER;settledAt=now+SETTLE_MS;}
+    private boolean ownLight(){return light()||settledAt!=NEVER;}
 
     /** One night clock session. Leave HA's mode, brightness thresholds and idle delay intact. */
     void nightNow(){manual=true;eligibleSince=NEVER;}
@@ -66,6 +80,9 @@ final class ScreensaverPolicy {
      */
     boolean update(long now,boolean blocked){
         if(blocked){interaction();return false;}
+        if(light()&&now>=lightUntil)lightOut(now);
+        if(settledAt!=NEVER&&!light()&&now>=settledAt){settledAt=NEVER;if(luxKnown)relatch();} // what the sensor says now is the room
+        if(ownLight()){active=true;return true;}
         if(manual){active=true;return true;}
         if(!environmentAllows()){eligibleSince=NEVER;active=false;return false;}
         if(eligibleSince==NEVER)eligibleSince=now;
@@ -87,7 +104,7 @@ final class ScreensaverPolicy {
     private boolean environmentAllows(){return environmentBlock()==null;}
 
     /** A mode arriving from Home Assistant starts a whole new wait, never finishes an old one. */
-    void mode(Mode value){if(value==null||value==mode)return;mode=value;eligibleSince=NEVER;active=false;}
+    void mode(Mode value){if(value==null||value==mode)return;mode=value;eligibleSince=NEVER;active=false;lightUntil=settledAt=NEVER;}
     Mode mode(){return mode;}
 
     /** Idle time from Home Assistant; out-of-range values are refused so a typo cannot blank the panel. */
