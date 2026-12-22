@@ -23,7 +23,8 @@ final class DockController {
     private volatile IBinder binder;
     private volatile boolean bound,stopped;
     private int backoffSeconds=5;
-    private volatile Boolean dockConnected,charging,ledOn;
+    private volatile Boolean dockConnected,ledOn;
+    private final ChargeState charge=new ChargeState();
     private volatile Integer ledBrightness;
     private volatile String padVersion,unavailable="Łączenie z usługą docka…";
     /** SPEC 0.20 pkt 4b: the lamp blinks while an important warning lasts; this is not a lamp state, so HA never sees it. */
@@ -58,8 +59,8 @@ final class DockController {
     }
     private final IBinder connectionListener=new Binder(){
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags) throws RemoteException {
-            if(code==2){data.enforceInterface(CONNECTION_DESCRIPTOR);int state=data.readInt();padVersion=data.readString();dockConnected=true;charging=null;listener.onDiagnostic("dock_connect","state="+state+" padVersion="+padVersion);}
-            else if(code==3){data.enforceInterface(CONNECTION_DESCRIPTOR);int state=data.readInt();dockConnected=false;charging=null;ledOn=null;ledBrightness=null;listener.onDiagnostic("dock_disconnect","state="+state);}
+            if(code==2){data.enforceInterface(CONNECTION_DESCRIPTOR);int state=data.readInt();padVersion=data.readString();dockConnected=true;charge.unknown();listener.onDiagnostic("dock_connect","state="+state+" padVersion="+padVersion);}
+            else if(code==3){data.enforceInterface(CONNECTION_DESCRIPTOR);int state=data.readInt();dockConnected=false;charge.unknown();ledOn=null;ledBrightness=null;listener.onDiagnostic("dock_disconnect","state="+state);}
             else{listener.onDiagnostic("dock_connection_code","code="+code);return super.onTransact(code,data,reply,flags);}
             if(reply!=null)reply.writeNoException();
             changed();return true;
@@ -67,7 +68,9 @@ final class DockController {
     };
     private final IBinder chargerListener=new Binder(){
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags) throws RemoteException {
-            if(code==2){charging=true;listener.onDiagnostic("dock_charge_start","");}else if(code==3){charging=false;listener.onDiagnostic("dock_charge_stop","");}else{listener.onDiagnostic("dock_charger_code","code="+code);return super.onTransact(code,data,reply,flags);}
+            if(code==2){charge.started();listener.onDiagnostic("dock_charge_start","");}
+            else if(code==3){charge.stopped(SystemClock.elapsedRealtime());main.postDelayed(listener::onChanged,ChargeState.STOP_AFTER_MS+50);listener.onDiagnostic("dock_charge_stop","");} // reported once it has lasted
+            else{listener.onDiagnostic("dock_charger_code","code="+code);return super.onTransact(code,data,reply,flags);}
             if(reply!=null)reply.writeNoException();
             changed();return true;
         }
@@ -106,7 +109,8 @@ final class DockController {
         resetUnknown();
     }
     Boolean dockConnected(){return dockConnected;}
-    Boolean charging(){return charging;}
+    /** null until the first callback; the pad's own breaks of a second or two are not a stop. */
+    Boolean charging(){return charge.value(SystemClock.elapsedRealtime());}
     Boolean ledOn(){return ledOn;}
     Integer ledBrightness(){return ledBrightness;}
     String padVersion(){return padVersion;}
@@ -182,6 +186,6 @@ final class DockController {
         if(bound){try{context.unbindService(connection);}catch(Exception ignored){}bound=false;}
         main.postDelayed(this::bind,backoffSeconds*1000L);backoffSeconds=Math.min(60,backoffSeconds*2);
     }
-    private void resetUnknown(){dockConnected=null;charging=null;ledOn=null;ledBrightness=null;}
+    private void resetUnknown(){dockConnected=null;charge.unknown();ledOn=null;ledBrightness=null;}
     private void changed(){main.post(listener::onChanged);}
 }
