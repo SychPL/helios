@@ -55,12 +55,13 @@ existing app. Pairing, preferences and dashboards stay as they are.
 - **Photo slideshow.** In a lit room the night clock can show photos from a
   folder or album in Home Assistant. In the dark it stays black.
   [Choose the album in the clock's options](https://github.com/SychPL/ha-helios#photo-slideshow).
-- **Tap on the casing.** Knock on the clock's body to silence a blinking dock
-  lamp or a banner. In the dark, a knock lights the dock lamp behind the night
-  clock and the next one puts it out. It also goes out by itself after ten
-  minutes. Home Assistant gets every knock as a
-  [button event](https://github.com/SychPL/ha-helios#tap-on-the-casing) for
-  your own automations.
+- **Tap on the casing.** Tap the clock's body with a finger to silence a
+  blinking dock lamp or a banner. In the dark, a tap turns the night clock into
+  a warm night light and the next one turns it off. Home Assistant gets single,
+  double and triple taps as
+  [button events](https://github.com/SychPL/ha-helios#tap-on-the-casing), so
+  two taps can switch off the light in the room. Helios has to be on the screen,
+  and child mode turns taps off.
 - **Microphone switch.** The clock menu and Home Assistant show when the
   switch on the casing has muted the microphone.
 - **Fewer false wake-ups.** Helios now has to be surer that it heard "Okay
@@ -70,6 +71,8 @@ existing app. Pairing, preferences and dashboards stay as they are.
 - **Less noise in the HA history.** The short pauses of a charging pad topping
   up a phone no longer end the charge. The light sensor reports a change once
   it reaches a tenth of the last value.
+- **Night clock on request.** **Night clock** in the menu now works while a
+  warning is on the screen. Only a new one brings the panel back.
 - **Release build.** The published APK is no longer debuggable, so ADB can't
   read the clock's Home Assistant token out of the app's files. The signing key
   is the same.
@@ -195,9 +198,7 @@ offers to fetch it and nothing else changes. The contract is [SPEC 0.12](docs/SP
 Built and verified on a **Lenovo Smart Clock 2** (MT8167, Android 10), retail
 firmware `LenovoCD-24502F_ROW_1.2.2.627_220105`. The dock lamp and phone
 charging detection use the OEM binder service of the Lenovo charging dock, so
-those two features need the dock; everything else works without it. The tap on
-the casing comes from the clock's accelerometer. The firmware supports two
-models of it and only one reports taps.
+those two features need the dock; everything else works without it.
 
 The clock ships with no launcher, no browser and no ADB. Getting an APK onto it
 for the first time is the hard part, and it is covered in
@@ -264,10 +265,10 @@ playback. The 800×480 Android emulator tests used simulated sensor history,
 camera streams and Music Assistant responses. Camera and audio format support
 depends on the source and the codecs on the device.
 
-The additions of 0.25 were tested on the emulator only, with stand-ins for the
-factory services. The tap on the casing and the microphone switch come from
-reading the factory firmware and still need confirming on a real clock:
-[how to check yours](docs/SPEC-0.24-obudowa.md) (Polish, section 6).
+Taps on the casing and the microphone switch of 0.25 were tested on a Smart
+Clock 2 as well. The [tap detector](docs/SPEC-0.24-obudowa.md) (Polish) was tuned
+on a recording made there. The slideshow ran on the emulator with the
+integration's own photo code.
 
 Documentation is mostly in Polish: the specifications under `docs/` (`SPEC-*`)
 are the authoritative description of every feature, and `docs/INSTALL.md` plus

@@ -79,7 +79,7 @@ Według raportu źródłowego na OTA 627 potwierdzono kolejno: połączenie z us
 
 ## Relacja z dashboardem i Home Assistant
 
-Od wydania 0.25 lampkę zapala i gasi też stuknięcie w obudowę po ciemku ([SPEC 0.24](SPEC-0.24-obudowa.md)).
+**Lampki nie wolno wiązać ze stuknięciem w obudowę.** Sprawdzono to na zegarze 2026-12-22: uderzenie zrywa styki USB między zegarem a dockiem, usługa fabryczna gubi wtedy każde polecenie bez zgłoszenia błędu (`getState` zwraca `-1`) i odzyskuje dock dopiero po około 6 s. Lampka zapalała się z opóźnieniem albo wcale, a zapalonej nie dało się zgasić. Stuknięcie w nocy zapala więc światło na ekranie ([SPEC 0.24](SPEC-0.24-obudowa.md)). Sterowanie z HA i z menu działa bez zmian.
 
 Sterowanie lampką jest lokalną możliwością sprzętową Heliosa. Nie oznacza automatycznie, że lampka jest encją Home Assistant ani że została zaakceptowana jako siódmy typ elementu pierwszego etapu dashboardu 0.5.
 

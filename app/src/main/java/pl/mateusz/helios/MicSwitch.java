@@ -16,17 +16,19 @@ final class MicSwitch {
     private static final int OP_REGISTER=6,ON_CHANGED=1,MUTED=0;
     private final Context context;private final Runnable changed;
     private final Handler main=new Handler(Looper.getMainLooper());
-    private volatile Boolean muted;private boolean bound;
+    private volatile Boolean muted;private volatile long changedAt;private boolean bound;
 
     MicSwitch(Context context,Runnable changed){this.context=context.getApplicationContext();this.changed=changed;}
     /** null = unknown: another device, no factory service, or it has not answered yet. */
     Boolean muted(){return muted;}
+    /** Uptime of the last flip: a flip shakes the casing like a knock. */
+    long changedAt(){return changedAt;}
 
     private final IBinder listener=new Binder(){
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags) throws RemoteException {
             if(code!=ON_CHANGED)return super.onTransact(code,data,reply,flags);
             data.enforceInterface(LISTENER);
-            muted=data.readInt()==MUTED;
+            muted=data.readInt()==MUTED;changedAt=SystemClock.uptimeMillis();
             if(reply!=null)reply.writeNoException();
             main.post(changed);return true;
         }

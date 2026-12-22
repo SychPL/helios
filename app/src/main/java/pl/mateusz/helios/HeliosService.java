@@ -108,7 +108,6 @@ public final class HeliosService extends Service {
             public void onDiagnostic(String event,String detail){if(diagnostics!=null)diagnostics.accept(event,detail);}
         });dock.start();
         micSwitch=new MicSwitch(this,()->{diag("mic_switch","muted="+micSwitch.muted());publish();});micSwitch.start();
-        registerReceiver(casing,new android.content.IntentFilter(CasingTap.BROADCAST));
         volume=new DeviceVolume(this,v->publish());volume.addListener(v->{if(!settingVolume)reportPlayerState();});volume.start();
         audioManager=(AudioManager)getSystemService(Context.AUDIO_SERVICE);
         direct=new DirectAudio(main,audioManager,()->{publishMusic();publish();});
@@ -124,7 +123,7 @@ public final class HeliosService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){return START_STICKY;}
     @Override public IBinder onBind(Intent intent){return binder;}
-    @Override public void onDestroy(){unregisterReceiver(casing);micSwitch.stop();stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){micSwitch.stop();stopHa();stopMusic();if(bluetooth!=null)bluetooth.shutdown();dock.stop();volume.stop();network.shutdownNow();super.onDestroy();}
     /** Last scanner status for the menu and the HA diagnostic sensor. */
     String bluetoothState(){return bluetooth==null?"waiting":bluetooth.state();}
     long bluetoothPacketAgeMs(){return bluetooth==null?-1:bluetooth.packetAgeMs();}
@@ -155,32 +154,9 @@ public final class HeliosService extends Service {
     void setLux(int value){if(Telemetry.lightChanged(lux,value)){lux=value;publish();}}
     /** The switch on the casing: true = no app hears anything, null = unknown. */
     Boolean micMuted(){return micSwitch==null?null:micSwitch.muted();}
-    /** SPEC 0.24: a knock on the casing. Child mode locks this way in too; otherwise HA hears of it first, then the panel does what needs its own state. */
-    private final android.content.BroadcastReceiver casing=new android.content.BroadcastReceiver(){
-        @Override public void onReceive(Context context,Intent intent){
-            if(getSharedPreferences("helios",MODE_PRIVATE).getBoolean("child_lock",false)){diag("casing_tap","locked");return;}
-            if(device!=null)device.tap();
-            if(casingListener!=null)casingListener.run();else diag("casing_tap","no_panel");
-        }
-    };
-    private Runnable casingListener;
-    void setCasingListener(Runnable listener){casingListener=listener;}
-    /** A knock can be an accident, so the lamp it lights never burns all night. */
-    static final long TAP_LAMP_MS=10*60_000;
-    private final Runnable lampOff=()->{if(Boolean.TRUE.equals(dock.ledOn()))toggleLamp(lit->{});};
-    /** Somebody asked for the lamp by name, in HA or in the menu: the limit of an earlier knock is not for them. */
-    void keepLamp(){main.removeCallbacks(lampOff);}
-    /** The dock lamp as a bedside light, at the level set in the menu; done runs on main with whether it is lit now. */
-    void toggleLamp(Consumer<Boolean> done){
-        final boolean on=!Boolean.TRUE.equals(dock.ledOn());
-        main.removeCallbacks(lampOff);
-        network.execute(()->{
-            boolean lit=!on;
-            try{if(on)dock.turnOn();else dock.turnOff();lit=on;}catch(Exception e){diag("casing_tap","lamp "+e.getClass().getSimpleName());}
-            final boolean now=lit;
-            main.post(()->{if(on&&now)main.postDelayed(lampOff,TAP_LAMP_MS);done.accept(now);});
-        });
-    }
+    long micFlippedAt(){return micSwitch==null?0:micSwitch.changedAt();}
+    /** SPEC 0.24: the panel felt knocks on the casing; HA hears of every series. */
+    void knocked(int count){if(device!=null)device.tap(count);}
     /** One short flash of the dock lamp when the clock starts listening for a command; a lit lamp winks off instead. Errors are ignored: the lamp is a hint, not a gate. */
     private void blinkLamp(){
         network.execute(()->{
@@ -269,6 +245,8 @@ public final class HeliosService extends Service {
     static String photoPath(String after,int width,int height){
         return "/api/helios/screensaver/next?w="+width+"&h="+height+(after!=null&&after.matches("[a-f0-9]{1,64}")?"&after="+after:"");
     }
+    /** HA has no photo for this clock: the slideshow is off, no album is chosen or nothing in it opens. A 404 without this mark is an HA still starting, or one without the slideshow. */
+    static final String NO_PHOTO="no_photo";
     static Photo fetchPhoto(JSONObject conn,String path,int maxSide,int readTimeoutMs) throws java.io.IOException {
         java.net.HttpURLConnection c=null;
         try{
@@ -276,8 +254,8 @@ public final class HeliosService extends Service {
             c=(java.net.HttpURLConnection)new java.net.URL(origin.getScheme()+"://"+origin.getRawAuthority()+path).openConnection();
             c.setConnectTimeout(5000);c.setReadTimeout(readTimeoutMs);c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization","Bearer "+conn.optString("token",""));
-            int code=c.getResponseCode();if(code!=200)throw new java.io.IOException("http_"+code);
-            String id=c.getHeaderField("X-Helios-Photo");
+            int code=c.getResponseCode();String id=c.getHeaderField("X-Helios-Photo");
+            if(code!=200)throw new java.io.IOException("none".equals(id)?NO_PHOTO:"http_"+code);
             java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
             try(java.io.InputStream in=c.getInputStream()){
                 byte[] chunk=new byte[16384];int n;
@@ -658,7 +636,7 @@ public final class HeliosService extends Service {
     /** Allowlisted hardware commands from HA; the caller already validated names and argument ranges. */
     private String execute(String command,JSONObject args) throws Exception {
         switch(command){
-            case "lamp.turn_on":if(dock.unavailable()!=null)return "dock_unavailable";keepLamp();dock.turnOn();return null;
+            case "lamp.turn_on":if(dock.unavailable()!=null)return "dock_unavailable";dock.turnOn();return null;
             case "lamp.turn_off":if(dock.unavailable()!=null)return "dock_unavailable";dock.turnOff();return null;
             case "lamp.set_brightness":if(dock.unavailable()!=null)return "dock_unavailable";dock.setBrightness(args.getInt("level"));return null;
             case "audio.set_device_volume":volume.set(args.getInt("percent"));return null;

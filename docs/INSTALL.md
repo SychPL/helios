@@ -137,8 +137,8 @@ never revokes it.
 
 - **Microphone.** The first start asks for the microphone permission. The wake
   word is "Okay Nabu" and detection runs entirely on the device; nothing is
-  streamed before it fires. The clock's physical microphone switch is the mute
-  control - there is no on-screen toggle.
+  streamed before it fires. Turn listening off in the clock menu, or mute the
+  whole clock with the physical switch on its casing.
 - **Dashboard.** Until you publish a `helios` section in a Lovelace dashboard,
   the clock shows a fallback layout with just the time. See
   [ha-dashboard.md](ha-dashboard.md) for the tile schema, and `ha/` for example

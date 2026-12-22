@@ -98,10 +98,18 @@ public final class DashboardView extends FrameLayout {
     public void night(boolean on){
         if(on==(nightLayer.getVisibility()==VISIBLE))return;
         if(on){nightTime.setText(time);nightDate.setText(date);nightLayer.bringToFront();nightLayer.setVisibility(VISIBLE);}
-        else nightLayer.setVisibility(GONE);
+        else{nightLayer.setVisibility(GONE);nightLight(false);}
     }
     public boolean nightVisible(){return nightLayer.getVisibility()==VISIBLE;}
     static final long DISSOLVE_MS=500;
+    private static final int LIGHT=0xFFFF9A45,ON_LIGHT=0xFF4A2405;private boolean nightLit;
+    /** SPEC 0.24: the night clock as a night light: the whole screen in the colour of a bulb turned low, the digits dark on it. */
+    void nightLight(boolean on){
+        if(on==nightLit)return;
+        nightLit=on;
+        android.animation.ObjectAnimator.ofArgb(nightLayer,"backgroundColor",on?0xFF000000:LIGHT,on?LIGHT:0xFF000000).setDuration(DISSOLVE_MS).start();
+        nightTime.setTextColor(on?ON_LIGHT:NIGHT_TEXT);nightDate.setTextColor(on?ON_LIGHT:NIGHT_MUTED);
+    }
     /**
      * SPEC 0.14: the photo behind the night clock of a lit room, null for black. It dissolves in over the previous one, which is let
      * go of right after: two pictures at most. The clock turns white with a soft shadow, because dimming alone loses it on a bright sky.

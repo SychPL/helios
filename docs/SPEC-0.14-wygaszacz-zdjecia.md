@@ -124,12 +124,12 @@ i albumów nie wychodzą z HA. Zegar jest rozpoznawany po swoim użytkowniku HA,
 | Odpowiedź | Znaczenie | Zegar pyta ponownie |
 | --- | --- | --- |
 | 200 | gotowy JPEG | jedno zdjęcie naprzód |
-| 404 | pokaz wyłączony, brak albumu albo nic w nim nie da się otworzyć | po 10 minutach |
-| 503, błąd sieci | magazyn chwilowo nie odpowiada, np. HA dopiero wstaje | po 30 sekundach |
+| 404 z `X-Helios-Photo: none` | pokaz wyłączony, brak albumu albo nic w nim nie da się otworzyć | po 10 minutach |
+| 503, zwykłe 404, błąd sieci | integracja albo magazyn chwilowo nie odpowiada, np. HA dopiero wstaje | po 30 sekundach |
 
 **Kolejność** jest losowa, ale stała, więc album przechodzi w całości bez powtórek i wytrzymuje dodawanie i usuwanie zdjęć.
-Zegar pamięta swoje miejsce do restartu aplikacji. Listę zdjęć integracja czyta ponownie co pół godziny. Zdjęcie, którego
-nie da się otworzyć, jest do tego czasu pomijane.
+Zegar pamięta swoje miejsce do restartu aplikacji. Listę zdjęć integracja czyta ponownie co pół godziny, w tle. Pliku, którego
+nie da się otworzyć, nie próbuje drugi raz. Magazyn, który nagle twierdzi, że album jest pusty, nie kasuje znanych zdjęć.
 
 **Kadr.** Zdjęcie wypełnia ekran. Gdyby kadrowanie miało zabrać ponad jedną trzecią obrazu, zdjęcie jest pokazywane w całości
 na własnym rozmytym tle. Dotyczy to głównie portretów, którym zwykły kadr 5:3 obciąłby głowy.
@@ -142,8 +142,10 @@ na własnym rozmytym tle. Dotyczy to głównie portretów, którym zwykły kadr 
 - Zegar nocny włączony ręcznie z menu jest zawsze czarny.
 
 **Ograniczenia.** Otwierane są formaty, które zna Pillow w HA: JPEG, PNG, WebP, AVIF, GIF, TIFF. HEIC z iPhone'a leżący
-w zwykłym folderze jest pomijany. Album czytany jest z podfolderami, do 60 folderów i 5000 zdjęć.
+w zwykłym folderze jest pomijany. Album czytany jest z podfolderami, do 500 folderów i 5000 zdjęć. Obraz większy niż 24 mln
+pikseli jest odrzucany, chyba że to JPEG, bo ten da się od razu wczytać w pomniejszeniu.
 
-**Sprawdzenie.** Kryteria 5, 5a, 6 i 7 oraz zwalnianie pamięci (kryterium 9) przeszły na emulatorze 800x480 ze zdjęciami
-kadrowanymi kodem integracji. Droga przez widok HA, której używa Immich, ma test z podstawionym magazynem; z prawdziwym
+**Sprawdzenie.** Kryteria 5, 5a i 6, brak nowych zdjęć (z kryterium 7) i zwalnianie pamięci (kryterium 9) przeszły na emulatorze
+800x480 ze zdjęciami kadrowanymi kodem integracji. Przy utracie całego połączenia z HA zegar nocny ustępuje panelowi z
+komunikatem, tak jak przed 0.25, więc tej części kryterium 7 nie spełnia. Droga przez widok HA, której używa Immich, ma test z podstawionym magazynem; z prawdziwym
 Immichem jej nie sprawdzono. Pokaz na fizycznym zegarze nie był jeszcze oglądany.

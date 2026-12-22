@@ -246,7 +246,6 @@ final class NavigationMenu {
         HeliosService owner=service.get();
         if(owner==null||lampPending)return;
         DockController dock=owner.dock();
-        if(Boolean.TRUE.equals(on))owner.keepLamp();
         lampPending=true;
         worker.execute(()->{
             boolean failed=false;

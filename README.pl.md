@@ -43,10 +43,11 @@ aplikacji. Parowanie, ustawienia i pulpity zostają.
 - **Pokaz zdjęć.** Przy świetle zegar nocny może pokazywać zdjęcia z folderu
   albo albumu w Home Assistant. Po ciemku zostaje czarny.
   [Album wybiera się w opcjach zegara](https://github.com/SychPL/ha-helios/blob/main/README.pl.md#pokaz-zdjęć).
-- **Stuknięcie w obudowę** wycisza migającą lampkę i baner. Po ciemku zapala
-  lampkę docka, a następne ją gasi. Lampka zgaśnie też sama po 10 minutach.
-  Każde stuknięcie trafia do HA jako zdarzenie przycisku, więc możesz na nim
-  oprzeć własną automatyzację. [Szczegóły](docs/SPEC-0.24-obudowa.md).
+- **Stuknięcie w obudowę** palcem wycisza migającą lampkę i baner. Po ciemku
+  zamienia zegar nocny w ciepłe nocne światło, a następne je gasi. Pojedyncze,
+  podwójne i potrójne stuknięcia trafiają do HA jako zdarzenia przycisku, więc
+  dwa mogą zgasić światło w pokoju. Helios musi być na ekranie, a tryb dziecięcy
+  wyłącza stuknięcia. [Szczegóły](docs/SPEC-0.24-obudowa.md).
 - **Wyłącznik mikrofonu.** Menu zegara i HA pokazują, że mikrofon wyłączono
   przełącznikiem na obudowie.
 - **Mniej fałszywych wybudzeń.** Helios musi być teraz pewniejszy, że usłyszał
@@ -56,12 +57,13 @@ aplikacji. Parowanie, ustawienia i pulpity zostają.
 - **Spokojniejsza historia w HA.** Krótkie przerwy pada, który dobija telefon,
   nie kończą już ładowania. Czujnik światła zgłasza zmianę od jednej dziesiątej
   poprzedniej wartości.
+- **Zegar nocny na żądanie.** **Zegar nocny** z menu włącza się teraz także
+  wtedy, gdy na ekranie jest ostrzeżenie. Panel wróci dopiero przy nowym.
 - **Wersja release.** Opublikowany APK nie jest już wersją debug, więc przez ADB
   nie da się odczytać tokenu HA z plików aplikacji. Klucz podpisu jest ten sam.
 
-Nowości 0.25 sprawdzono na emulatorze, z atrapą usług fabrycznych. Stuknięcie
-i wyłącznik mikrofonu trzeba jeszcze potwierdzić na prawdziwym zegarze.
-[Jak to zrobić](docs/SPEC-0.24-obudowa.md) opisuje punkt 6.
+Stuknięcia i wyłącznik mikrofonu sprawdzono na prawdziwym zegarze. Pokaz zdjęć
+działał na emulatorze, ze zdjęciami przygotowanymi kodem integracji.
 
 ### Dodane w 0.24
 

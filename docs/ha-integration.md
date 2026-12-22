@@ -10,7 +10,7 @@ Zegar łączy się z HA jednym gniazdem WebSocket (tym samym, co dashboard) i re
 | `binary_sensor.*_dock_podlaczony` | listener połączenia docka; `unknown` do pierwszego zdarzenia |
 | `binary_sensor.*_ladowanie_telefonu` | listener ładowania; niedostępny bez docka; koniec liczy się po 5 s, więc przerwy pada nie są widoczne (0.25) |
 | `binary_sensor.*_mikrofon_wylaczony_przelacznikiem` | wyłącznik na obudowie; niedostępny, gdy zegar go nie zna (0.25) |
-| `event.*_stukniecie_w_obudowe` | stuknięcie w obudowę jako `single_press`; [SPEC 0.24](SPEC-0.24-obudowa.md) (0.25) |
+| `event.*_stukniecie_w_obudowe` | stuknięcia w obudowę: `single_press` albo `multi_press` z `press_count`; [SPEC 0.24](SPEC-0.24-obudowa.md) (0.25) |
 | `light.*_lampka_docka` | `isLedOn` z OEM; jasność = ostatnia przyjęta nastawa 1-10 |
 | `number.*_glosnosc_urzadzenia` | `STREAM_MUSIC` 0-100 %, odczyt co 3 s |
 
